@@ -116,6 +116,25 @@ func TestSearchRanksFilenameAndLimits(t *testing.T) {
 	}
 }
 
+func TestSearchPrefersContiguousUnicodeAndLaterMatches(t *testing.T) {
+	for _, tc := range []struct{ query, contiguous, scattered string }{
+		{"abc", "axabc", "abxc"},
+		{"你好", "zzzzz你好", "你x好"},
+	} {
+		results, count := search([]string{tc.scattered, tc.contiguous}, tc.query, 2)
+		if count != 2 || results[0].Path != tc.contiguous {
+			t.Fatalf("search %q: got %+v", tc.query, results)
+		}
+	}
+}
+
+func TestSearchDoesNotAlterInvalidUTF8Paths(t *testing.T) {
+	results, count := search([]string{"bad-\xff.txt", "bad-�.txt"}, "bad", 10)
+	if count != 1 || len(results) != 1 || results[0].Path != "bad-�.txt" {
+		t.Fatalf("search returned altered filename: %+v (%d)", results, count)
+	}
+}
+
 func TestDeletedFileCannotOpen(t *testing.T) {
 	root := t.TempDir()
 	put(t, root, "test.md")

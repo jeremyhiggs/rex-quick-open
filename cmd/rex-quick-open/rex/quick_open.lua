@@ -6,6 +6,7 @@ return function(config)
 	local terminal = "com.superlogical.terminal"
 	local limit = 1998
 	local cache, previews, refreshing = {}, {}, {}
+	local timed_out = "Quick Open host request timed out"
 
 	local function checked(value, err)
 		if value == nil then
@@ -29,35 +30,55 @@ return function(config)
 		return prefix .. path
 	end
 
-	local function command(argv, stdin)
+	local function command(argv, stdin, deadline)
+		local timeout = deadline and deadline - os.time() or 25
+		if timeout <= 0 then
+			error(timed_out, 0)
+		end
 		table.insert(argv, 1, helper)
-		local result = checked(rex.exec(argv, { stdin = stdin, timeout = 25, text = false, env = env }))
+		local result = checked(rex.exec(argv, { stdin = stdin, timeout = timeout, text = false, env = env }))
+		if result.timed_out then
+			error(timed_out, 0)
+		end
 		if not result.ok then
 			error(result.stderr ~= "" and result.stderr or "Quick Open helper failed", 0)
 		end
 		return result.stdout
 	end
 
-	local function decode(argv, stdin)
-		return checked(rex.json.decode(command(argv, stdin)))
+	local function decode(argv, stdin, deadline)
+		return checked(rex.json.decode(command(argv, stdin, deadline)))
 	end
 
-	local function scan(root, kind)
-		return command({ "scan", root, kind })
+	local function scan(root, kind, deadline)
+		return command({ "scan", root, kind }, nil, deadline)
 	end
 
 	local function snapshot(root, tracked, other)
-		local files = tracked .. other
+		local files = tracked .. (other or "")
 		local _, count = files:gsub("%z", "")
-		local item = { files = files, count = count }
+		local item = { files = files, count = count, complete = other ~= nil }
 		cache[root] = item
 		return item
 	end
 
-	local function refresh(root)
-		local tracked = scan(root, "tracked")
-		local other = scan(root, "untracked")
-		return snapshot(root, tracked, other)
+	local function refresh(root, deadline)
+		local marker = { started = os.time() }
+		refreshing[root] = marker
+		local ok, tracked, other = pcall(function()
+			return scan(root, "tracked", deadline), scan(root, "untracked", deadline)
+		end)
+		-- A newer refresh owns publication if this one was superseded.
+		if refreshing[root] == marker then
+			refreshing[root] = nil
+			if ok then
+				return snapshot(root, tracked, other)
+			end
+		end
+		if not ok then
+			error(tracked, 0)
+		end
+		return cache[root]
 	end
 
 	local function primary_endpoint()
@@ -72,14 +93,14 @@ return function(config)
 	-- The short-lived child invokes a separate server action. It updates the
 	-- same in-memory cache even while the native picker is awaiting an answer.
 	local function start_refresh(root)
-		if refreshing[root] and os.time() - refreshing[root] < 30 then
+		if refreshing[root] and os.time() - refreshing[root].started < 30 then
 			return
 		end
 		local endpoint = primary_endpoint()
 		if not endpoint then
 			return
 		end
-		refreshing[root] = os.time()
+		refreshing[root] = { started = os.time() }
 		local args = checked(rex.json.encode({ operation = "refresh", root = root }))
 		local child = rex.exec.start({
 			rex_cli,
@@ -103,39 +124,68 @@ return function(config)
 		end
 	end
 
+	local function refresh_for_request(root, deadline)
+		local ok, item = pcall(refresh, root, deadline)
+		if not ok then
+			if item == timed_out and deadline then
+				start_refresh(root)
+				error("Refresh continues in the background; reopen Quick Open when ready", 0)
+			end
+			error(item, 0)
+		end
+		return item
+	end
+
 	local function backend(ctx, args)
 		if ctx.server then
 			error("Quick Open backend must run on the checkout's host", 0)
 		end
 		local root = args.root
+		-- Rex's cross-server reply expires after ten seconds. Reserve time for
+		-- transport and process termination; detached refreshes have no such RPC deadline.
+		local deadline = args.cross_host and os.time() + 6 or nil
 		if args.operation == "prepare" then
-			local location = decode({ "root", args.cwd })
+			local location = decode({ "root", args.cwd }, nil, deadline)
 			if location.not_worktree then
 				return location
 			end
 			root = checked(location.root, "Cannot determine Git worktree")
 			if not cache[root] then
-				local tracked = scan(root, "tracked")
-				if tracked == "" then
-					snapshot(root, tracked, scan(root, "untracked"))
+				local ok, tracked = pcall(scan, root, "tracked", deadline)
+				if not ok and tracked ~= timed_out then
+					error(tracked, 0)
+				end
+				if not ok then
+					snapshot(root, "", nil)
+				elseif tracked == "" then
+					local other_ok, other = pcall(scan, root, "untracked", deadline)
+					if not other_ok and other ~= timed_out then
+						error(other, 0)
+					end
+					snapshot(root, tracked, other_ok and other or nil)
 				else
-					snapshot(root, tracked, "")
+					snapshot(root, tracked, nil)
 				end
 			end
 			start_refresh(root)
 			return { root = root, count = cache[root].count }
 		elseif args.operation == "refresh" then
-			local item = refresh(root)
-			refreshing[root] = nil
+			local item = refresh_for_request(root, deadline)
 			return { root = root, count = item.count }
 		elseif args.operation == "search" then
 			local item = checked(cache[root], "Reopen Quick Open to reload this checkout")
-			return decode({ "search", args.query or "", tostring(args.limit or limit) }, item.files)
+			local query = args.query or ""
+			if query ~= "" and not item.complete then
+				item = refresh_for_request(root, deadline)
+			end
+			local result = decode({ "search", query, tostring(args.limit or limit) }, item.files, deadline)
+			result.partial = not item.complete
+			return result
 		elseif args.operation == "viewers" then
-			return decode({ "viewers", root, args.path })
+			return decode({ "viewers", root, args.path }, nil, deadline)
 		elseif args.operation == "launch" then
 			-- Validate again on the host before changing the pane layout.
-			local choices = decode({ "viewers", root, args.path })
+			local choices = decode({ "viewers", root, args.path }, nil, deadline)
 			local available = false
 			for _, item in ipairs(choices) do
 				if item.id == args.viewer and item.available then
@@ -177,7 +227,14 @@ return function(config)
 			}))
 			previews[key] = opened.block_ids[1]
 			if old then
-				checked(rex.call("block.close", { session_id = session, block_id = old }))
+				local closed, err = rex.call("block.close", { session_id = session, block_id = old })
+				if not closed then
+					-- The old viewer can exit between describe and close.
+					local exists, absent = rex.session.describe_block({ session_id = session, block_id = old })
+					if exists or not absent or not absent:lower():find("not found", 1, true) then
+						error(err or "Could not close previous preview", 0)
+					end
+				end
 			end
 			return { block_id = previews[key], origin = origin, path = args.path, viewer = args.viewer }
 		end
@@ -198,6 +255,7 @@ return function(config)
 			viewer = "string?",
 			session_id = "string?",
 			block_id = "string?",
+			cross_host = "boolean?",
 		},
 		run = backend,
 	})
@@ -207,6 +265,7 @@ return function(config)
 			return backend(ctx, args)
 		end
 		local remote = rex.server(ctx.server)
+		args.cross_host = true
 		local result, err = remote.call("client.action", { action = "quick_open_backend", args = args })
 		if not result then
 			error("Quick Open on " .. ctx.server .. ": " .. (err or "Install Quick Open on the checkout host"), 0)
@@ -224,7 +283,22 @@ return function(config)
 	local function back_to_palette(ctx)
 		-- A queued toggle can run while Rex is still dismissing the native
 		-- prompt. Reopen it on the same client after this action ends.
-		local endpoint = checked(primary_endpoint(), "Cannot find the Rex server")
+		local endpoint
+		if ctx.server then
+			-- server.status follows the remote checkout. The child runs on
+			-- the local client host, so discover the bundled server there.
+			local identity = checked(rex.exec({ rex_cli, "--autostart=false", "whoami", "--json" }, {
+				timeout = 5,
+				env = { PATH = config.path, REX_SERVER = false },
+			}))
+			if not identity.ok then
+				error("Cannot find the local Rex server", 0)
+			end
+			endpoint = checked(rex.json.decode(identity.stdout)).endpoint
+		else
+			endpoint = primary_endpoint()
+		end
+		endpoint = checked(endpoint, "Cannot find the Rex server")
 		checked(rex.exec.start({
 			rex_cli,
 			"--autostart=false",
@@ -281,6 +355,9 @@ return function(config)
 				local title = "Quick Open File"
 				if result.count > #items then
 					title = string.format("%s — %d of %d files", title, #items, result.count)
+				end
+				if result.partial then
+					title = title .. " (refreshing)"
 				end
 				items[#items + 1] = { id = "refresh", title = "Refresh results", icon = "clock" }
 				if ctx.client_id then

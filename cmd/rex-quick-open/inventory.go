@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const pickerLimit = 1998 // Reserve two native picker rows for refresh and Back.
@@ -58,6 +59,9 @@ func worktree(ctx context.Context, cwd string) (string, error) {
 	if runtime.GOOS == "windows" {
 		root = strings.TrimSuffix(root, "\r")
 	}
+	if !utf8.ValidString(root) {
+		return "", fmt.Errorf("Git worktree path is not valid UTF-8")
+	}
 	return root, nil
 }
 
@@ -81,9 +85,17 @@ func fuzzy(value string, query []rune) (int, bool) {
 	if len(query) == 0 {
 		return 0, true
 	}
+	// Prefer a complete contiguous match, even if it starts after an earlier
+	// occurrence of the first query character.
+	lower := strings.ToLower(value)
+	if start := strings.Index(lower, string(query)); start >= 0 {
+		return len(query)*1000 - (len(query)-1)*4 - utf8.RuneCountInString(lower[:start]), true
+	}
 	j, first, last, prev, run, best := 0, 0, 0, -2, 0, 0
-	for i, r := range value {
-		if unicode.ToLower(r) != query[j] {
+	i := -1
+	for _, r := range lower {
+		i++
+		if r != query[j] {
 			continue
 		}
 		if j == 0 {
@@ -134,7 +146,9 @@ func search(files []string, query string, limit int) ([]match, int) {
 	results := make(matches, 0, limit)
 	total := 0
 	for _, file := range files {
-		if file == "" {
+		// Rex transports paths as JSON strings. Never replace invalid UTF-8
+		// with U+FFFD, which could turn one file's identity into another's.
+		if file == "" || !utf8.ValidString(file) {
 			continue
 		}
 		if _, ok := seen[file]; ok {

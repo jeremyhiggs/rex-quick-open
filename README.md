@@ -92,6 +92,10 @@ Quick Open lists up to 1,998 files on opening, even in large worktrees. Use
 **Search all files** to submit a fuzzy query against the entire worktree.
 Use **Refresh results** to update the inventory. The picker is a snapshot:
 Rex does not support replacing its results while you type.
+If the initial inventory is incomplete, the picker title says `(refreshing)`.
+A full-worktree query completes discovery before searching.
+Files with names that are not valid UTF-8 are omitted because Rex uses JSON
+to transmit filenames.
 
 ![Viewer selection with available and unavailable viewers](docs/assets/quick-open-viewers.png)
 
@@ -130,7 +134,8 @@ More captures: [command palette](docs/assets/quick-open-palette.png),
 
 [Leaf Reader](https://github.com/DeepanshuMishraa/leaf) requires version 0.21.0
 or newer. Quick Open supplies an isolated read-only keymap. It disables
-spreadsheet editing, agent prompts, and translation commands. CSV, TSV and
+spreadsheet editing, agent shortcuts, and translation commands. The preview
+does not receive multiplexer pane identifiers for delivering agent prompts. CSV, TSV and
 Excalidraw files open as text. Your normal Leaf configuration stays unchanged.
 
 [jless](https://jless.io/) browses structured text, and
@@ -174,17 +179,20 @@ command reference, or read the [skill source](cmd/rex-quick-open/skills/rex-quic
 The Lua integration stores a separate in-memory inventory for each worktree
 on its Rex host. Cold discovery reads the tracked Git index first. A short-lived
 asynchronous refresh discovers untracked files using Git's standard ignore rules.
+Remote requests have a short deadline so slow discovery can continue in the
+background rather than exceeding Rex's cross-server reply timeout.
 The Go helper ranks filename matches ahead of directory matches using a bounded
 heap. It checks viewer availability and file existence on the checkout host,
 and passes file paths as arguments, not shell commands.
 
-Measured on an Apple M3 Pro (Go 1.27.4):
+Measured on an Apple M3 Pro (Go 1.27.4), including SHA-256 Git fixtures for
+the latest Go benchmark run:
 
 | Operation                                     | Measurement |
 | --------------------------------------------- | ----------: |
-| Fuzzy search over 100,000 file paths          |  17.8 ms/op |
-| Git tracked index discovery (100,000 entries) |  18.5 ms/op |
-| Untracked discovery (10,000 files)            |  20.0 ms/op |
+| Fuzzy search over 100,000 file paths          |  21.4 ms/op |
+| Git tracked index discovery (100,000 entries) |  17.4 ms/op |
+| Untracked discovery (10,000 files)            |  18.7 ms/op |
 | Rex cold prepare (100,001 tracked entries)    |      170 ms |
 | Rex warm prepare (same worktree)              |       30 ms |
 | Rex initial 1,999-result page (same worktree) |      110 ms |

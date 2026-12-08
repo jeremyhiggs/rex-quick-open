@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	_ "embed"
 	"errors"
 	"flag"
@@ -64,20 +65,38 @@ func register(args []string) error {
 	}
 	if resolved, e := filepath.EvalSymlinks(path); e == nil {
 		path = resolved
+	} else if info, statErr := os.Lstat(path); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("cannot resolve Rex configuration symlink: %w", e)
 	}
 	original, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	existed := err == nil
 	const start = "-- rex-quick-open:start"
 	const end = "-- rex-quick-open:end"
 	content := string(original)
-	a, b := strings.Index(content, start), strings.Index(content, end)
+	a, b, offset := -1, -1, 0
+	for _, line := range strings.SplitAfter(content, "\n") {
+		switch strings.TrimRight(line, "\r\n") {
+		case start:
+			if a >= 0 || b >= 0 {
+				return errors.New("ambiguous Quick Open configuration markers")
+			}
+			a = offset
+		case end:
+			if a < 0 || b >= 0 {
+				return errors.New("ambiguous Quick Open configuration markers")
+			}
+			b = offset + len(line)
+		}
+		offset += len(line)
+	}
 	if a >= 0 || b >= 0 {
 		if a < 0 || b < a {
 			return errors.New("incomplete Quick Open configuration markers")
 		}
-		content = content[:a] + content[b+len(end):]
+		content = content[:a] + content[b:]
 	}
 	loader := fmt.Sprintf("\n%s\ndo\nlocal setup = (function()\n%s\nend)()\nsetup({helper = %s, rex = %s, path = %s})\nend\n%s\n", start, plugin, luaString(exe), luaString(rexPath), luaString(bin+string(os.PathListSeparator)+os.Getenv("PATH")), end)
 	// Validate a candidate beside the real config before replacing anything.
@@ -103,6 +122,13 @@ func register(args []string) error {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("config check failed: %s", out)
+	}
+	current, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if existed != (err == nil) || !bytes.Equal(current, original) {
+		return errors.New("Rex configuration changed during validation; retry registration")
 	}
 	if err := os.Rename(candidate.Name(), path); err != nil {
 		return err

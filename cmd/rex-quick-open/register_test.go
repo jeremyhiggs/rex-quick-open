@@ -24,7 +24,7 @@ func TestRegisterPreservesConfig(t *testing.T) {
 	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("HOME", root)
 	config := filepath.Join(root, "init.lua")
-	const original = "-- user's existing configuration\n"
+	const original = "-- user's existing configuration mentions -- rex-quick-open:start\n"
 	if err := os.WriteFile(config, []byte(original), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestRegisterPreservesConfig(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasPrefix(string(data), original) || strings.Count(string(data), "-- rex-quick-open:start") != 1 || !strings.Contains(string(data), "helper = "+luaString(exe)) {
+		if !strings.HasPrefix(string(data), original) || strings.Count(string(data), "\n-- rex-quick-open:start\n") != 1 || !strings.Contains(string(data), "helper = "+luaString(exe)) {
 			t.Fatal("config did not preserve the original and register the existing executable exactly once")
 		}
 	}
@@ -61,6 +61,38 @@ func TestRegisterPreservesConfig(t *testing.T) {
 	after, err := os.ReadFile(config)
 	if err != nil || string(before) != string(after) {
 		t.Fatal("config changed after validation failure")
+	}
+	// An editor save between reading and validation must not be lost.
+	if err := os.WriteFile(rex, []byte("#!/bin/sh\nprintf 'editor save\\n' > \"$REX_TEST_CONFIG\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("REX_TEST_CONFIG", config)
+	if err := register(args); err == nil || !strings.Contains(err.Error(), "changed during validation") {
+		t.Fatalf("concurrent edit not detected: %v", err)
+	}
+	if after, err := os.ReadFile(config); err != nil || string(after) != "editor save\n" {
+		t.Fatal("concurrent edit was overwritten")
+	}
+
+	const ambiguous = "-- rex-quick-open:start\n-- rex-quick-open:end\n-- rex-quick-open:start\n-- rex-quick-open:end\n"
+	if err := os.WriteFile(config, []byte(ambiguous), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := register(args); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("ambiguous markers accepted: %v", err)
+	}
+	if after, err := os.ReadFile(config); err != nil || string(after) != ambiguous {
+		t.Fatal("ambiguous configuration was changed")
+	}
+	link := filepath.Join(root, "dangling.lua")
+	if err := os.Symlink(filepath.Join(root, "missing.lua"), link); err != nil {
+		t.Fatal(err)
+	}
+	if err := register([]string{"--config", link}); err == nil {
+		t.Fatal("unresolved config symlink accepted")
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("unresolved symlink was replaced")
 	}
 }
 

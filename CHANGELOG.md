@@ -12,8 +12,10 @@
 - Version-pinned binary installation via mise or standalone release binaries, without duplicate executables.
 - Standalone AMD64 and ARM64 builds for macOS (Intel and Apple Silicon), Linux, and Windows, with release asset checksums.
 - GitHub CI builds and publishes releases after manual version bumps and matching changelog updates. Daily dependency audits run at 00:00 UTC.
+- Release planning and Git discovery benchmarks support both SHA-1 and SHA-256 repositories.
 
 ### Known limitations
 
 - The native Rex picker shows a snapshot of up to 1,998 files. Use Search all files for full-worktree fuzzy search and Refresh results for updated inventory. Rex does not support disabled rows or live result replacement.
 - Mac binaries are not Developer ID-signed or notarized.
+- Rex transports paths as UTF-8 JSON strings. Files with invalid UTF-8 names are omitted rather than opening the wrong path.

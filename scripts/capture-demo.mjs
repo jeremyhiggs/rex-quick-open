@@ -15,11 +15,18 @@ import {
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
-const execute = promisify(execFile);
+const abort = new AbortController();
+const executeFile = promisify(execFile);
+const execute = (binary, args, options = {}) =>
+  executeFile(binary, args, { ...options, signal: abort.signal });
+const delay = (ms) => sleep(ms, undefined, { signal: abort.signal });
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.once(signal, () => abort.abort());
+}
 const repository = fileURLToPath(new URL("..", import.meta.url));
 const output = join(repository, "docs", "assets");
 const installed = "/Applications/Rex.app";

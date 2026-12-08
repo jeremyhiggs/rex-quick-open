@@ -189,9 +189,9 @@ func viewers(root, relative string) ([]viewer, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	listed, err := gitOutput(ctx, root, "--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", relative)
+	cancel()
 	if err != nil {
 		return nil, err
 	}
@@ -219,14 +219,18 @@ func viewers(root, relative string) ([]viewer, error) {
 		for _, program := range spec.programs {
 			if exe, e := exec.LookPath(program); e == nil {
 				var reason string
+				// Each capability probe has its own budget. A slow Leaf probe
+				// must not make another installed viewer appear unavailable.
+				probe, done := context.WithTimeout(context.Background(), 2*time.Second)
 				switch spec.id {
 				case "leaf":
-					reason = leafUnavailable(ctx, exe)
+					reason = leafUnavailable(probe, exe)
 				case "icat":
-					reason = icatUnavailable(ctx, exe)
+					reason = icatUnavailable(probe, exe)
 				case "timg":
-					reason = timgUnavailable(ctx, exe)
+					reason = timgUnavailable(probe, exe)
 				}
+				done()
 				if reason != "" {
 					v.Reason = reason
 					continue
@@ -277,7 +281,7 @@ func launchViewer(root, relative, id string) error {
 				return err
 			}
 			defer os.RemoveAll(config)
-			cmd.Env = append(cmd.Env, "XDG_CONFIG_HOME="+config, "XDG_DATA_HOME="+config)
+			cmd.Env = append(leafEnvironment(cmd.Env), "XDG_CONFIG_HOME="+config, "XDG_DATA_HOME="+config)
 		}
 		return cmd.Run()
 	}
@@ -343,4 +347,18 @@ func viewerEnvironment(env []string) []string {
 		clean = append(clean, entry)
 	}
 	return append(clean, "LESSSECURE=1")
+}
+
+func leafEnvironment(env []string) []string {
+	// Leaf can invoke Ask through its built-in remote command path even
+	// without an Ask key binding. Without pane identity, it cannot deliver
+	// the prompt or launch an agent via Rex, Herdr or tmux.
+	return slices.DeleteFunc(env, func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		switch strings.ToUpper(key) {
+		case "REX_SESSION", "REX_BLOCK", "HERDR_ENV", "HERDR_PANE_ID", "TMUX", "TMUX_PANE", "LEAF_AGENT_PANE":
+			return true
+		}
+		return false
+	})
 }

@@ -200,6 +200,36 @@ func TestLeafEditableFormatsUseTextReader(t *testing.T) {
 	}
 }
 
+func TestLeafPreviewCannotIdentifyAgentPane(t *testing.T) {
+	env := []string{"TERM=xterm-kitty", "PATH=/bin", "REX_SESSION=session:example", "REX_BLOCK=block:example", "HERDR_ENV=1", "HERDR_PANE_ID=example", "TMUX=socket", "TMUX_PANE=%1", "LEAF_AGENT_PANE=example"}
+	if got := leafEnvironment(env); !slices.Equal(got, []string{"TERM=xterm-kitty", "PATH=/bin"}) {
+		t.Fatalf("unexpected Leaf environment: %v", got)
+	}
+}
+
+func TestSlowLeafProbeDoesNotDisableKitty(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix executable fixture")
+	}
+	root := t.TempDir()
+	git(t, root, "init", "-q")
+	put(t, root, "photo.png")
+	tools := t.TempDir()
+	for name, script := range map[string]string{
+		"leaf":   "#!/bin/sh\nexec /bin/sleep 10\n",
+		"kitten": "#!/bin/sh\nprintf '%s\\n' '--hold --transfer-mode --stdin --engine --fit'\n",
+	} {
+		if err := os.WriteFile(filepath.Join(tools, name), []byte(script), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+	choices, err := viewers(root, "photo.png")
+	if err != nil || !slices.ContainsFunc(choices, func(v viewer) bool { return v.ID == "icat" && v.Available }) {
+		t.Fatalf("Kitty unavailable after slow Leaf probe: %v, %v", choices, err)
+	}
+}
+
 func TestLeafReadOnlyConfigWhenInstalled(t *testing.T) {
 	exe, err := exec.LookPath("leaf")
 	if err != nil {

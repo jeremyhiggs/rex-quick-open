@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 //go:embed version.txt
@@ -119,6 +120,9 @@ func invoke(args []string) error {
 	}
 	if f.NArg() != 0 {
 		return errors.New("unexpected arguments")
+	}
+	if !utf8.ValidString(*path) {
+		return errors.New("file path is not valid UTF-8")
 	}
 	argv := []string{"--autostart=false", "--timeout", "360s"}
 	if *server != "" {

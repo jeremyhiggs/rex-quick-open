@@ -13,6 +13,8 @@ local children = {}
 local no_worktree = false
 local remote_calls = 0
 local viewer_checks = 0
+local close_race, slow_scan, refresh_race = false, false, false
+local expect_newer = false
 local function response(stdout)
 	return { ok = true, stdout = stdout }
 end
@@ -23,15 +25,36 @@ rex = {
 	exec = setmetatable({}, {
 		__call = function(_, argv, opts)
 			local operation = argv[2]
+			if operation == "--autostart=false" then
+				assert(argv[3] == "whoami" and opts.env.REX_SERVER == false)
+				return response({ endpoint = "unix:///local/rex.sock" })
+			end
 			if operation == "root" then
 				return response(no_worktree and { not_worktree = true } or { root = root })
 			end
 			assert(not no_worktree, "must not search or scan outside a checkout")
 			if operation == "scan" then
+				if slow_scan and argv[4] == "tracked" then
+					assert(opts.timeout <= 6, "cross-host request must be bounded")
+					return { timed_out = true, ok = false }
+				end
+				if refresh_race and argv[4] == "untracked" then
+					refresh_race = false
+					files = files .. "newer.md\0"
+					actions.quick_open_backend({}, { operation = "refresh", root = root })
+					return response("obsolete.md\0")
+				end
 				return response(argv[4] == "tracked" and files or "new.md\0")
 			end
 			if operation == "search" then
 				assert(opts.stdin:find("main.go", 1, true))
+				if expect_newer then
+					assert(opts.stdin:find("newer.md", 1, true) and not opts.stdin:find("obsolete.md", 1, true))
+				end
+				if argv[3] == "new" then
+					assert(opts.stdin:find("new.md", 1, true), "full search needs the untracked inventory")
+					return response({ count = 1, matches = { { title = "new.md", directory = ".", path = "new.md" } } })
+				end
 				if large_repo then
 					if argv[3] == "hidden" then
 						return response({
@@ -92,8 +115,11 @@ rex = {
 			return { listeners = { { primary = true, endpoint = "unix:///sample/rex.sock" } } }
 		end
 		if method == "block.close" then
-			assert(args.block_id == "preview1")
+			assert(args.block_id == "preview1" or close_race)
 			closed[args.block_id] = true
+			if close_race then
+				return nil, "block not found"
+			end
 			return {}
 		end
 		error("unexpected method " .. method)
@@ -217,4 +243,36 @@ local checks = viewer_checks
 local remote = actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
 assert(remote.path == "src/main.go" and remote.viewer == "bat")
 assert(remote_calls == 4 and viewer_checks == checks + 1 and #launched == 6)
+close_race = true
+local race = actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
+assert(race.block_id == "preview7" and closed[remote.block_id], "already-closed preview is successful cleanup")
+close_race = false
+no_worktree = true
+ctx.origin = "palette"
+prompts = { "back" }
+assert(actions.quick_open_file(ctx, {}) == nil)
+assert(children[#children][4] == "unix:///local/rex.sock", "remote Back must reopen the local client palette")
+
+-- Cold preparation publishes tracked files first, and a full query waits for
+-- untracked inventory rather than returning a misleading partial answer.
+no_worktree = false
+large_repo = false
+assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
+local backend = actions.quick_open_backend
+local prepared = backend({}, { operation = "prepare", cwd = root, cross_host = true })
+assert(prepared.count > 0)
+local new = backend({}, { operation = "search", root = root, query = "new", cross_host = true })
+assert(new.matches[1].path == "new.md" and not new.partial)
+refresh_race = true
+backend({}, { operation = "refresh", root = root })
+expect_newer = true
+backend({}, { operation = "search", root = root, query = "" })
+expect_newer = false
+
+-- A slow remote cold scan yields a partial snapshot and detached refresh.
+assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
+slow_scan = true
+local initial = actions.quick_open_backend({}, { operation = "prepare", cwd = root, cross_host = true })
+assert(initial.count == 0 and children[#children][8] == "quick_open_backend")
+slow_scan = false
 print("Rex action tests passed")

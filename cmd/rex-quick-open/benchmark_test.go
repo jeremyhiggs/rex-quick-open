@@ -1,11 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"testing"
 )
 
@@ -24,29 +23,16 @@ func BenchmarkDiscovery(b *testing.B) {
 	root := b.TempDir()
 	git(b, root, "init", "-q")
 	// Populate a representative tracked index without writing 100k disk files.
-	cmdPath := filepath.Join(root, "index-info")
-	f, err := os.Create(cmdPath)
-	if err != nil {
-		b.Fatal(err)
-	}
+	var index bytes.Buffer
 	for i := 0; i < 100000; i++ {
-		fmt.Fprintf(f, "100644 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\ttracked/file-%06d.txt\n", i)
-	}
-	if err = f.Close(); err != nil {
-		b.Fatal(err)
-	}
-	f, err = os.Open(cmdPath)
-	if err != nil {
-		b.Fatal(err)
+		fmt.Fprintf(&index, "100644 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\ttracked/file-%06d.txt\n", i)
 	}
 	cmd := exec.Command("git", "update-index", "--index-info")
 	cmd.Dir = root
-	cmd.Stdin = f
+	cmd.Stdin = &index
 	if out, err := cmd.CombinedOutput(); err != nil {
 		b.Fatalf("index: %v %s", err, out)
 	}
-	f.Close()
-	os.Remove(cmdPath)
 	// Real untracked tree; index entries are created with git update-index.
 	for i := 0; i < 10000; i++ {
 		put(b, root, fmt.Sprintf("untracked/%03d/file-%05d.txt", i/100, i))

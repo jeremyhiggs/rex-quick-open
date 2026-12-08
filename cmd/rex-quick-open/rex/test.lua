@@ -12,6 +12,7 @@ local file_pickers = {}
 local children = {}
 local no_worktree = false
 local remote_calls = 0
+local viewer_checks = 0
 local function response(stdout)
 	return { ok = true, stdout = stdout }
 end
@@ -55,6 +56,7 @@ rex = {
 				})
 			end
 			if operation == "viewers" then
+				viewer_checks = viewer_checks + 1
 				return response({
 					{ id = "bat", title = "bat", available = true },
 					{ id = "leaf", title = "leaf", available = false, reason = "Not installed" },
@@ -146,9 +148,14 @@ assert(launched[1].layout.block.label == "Quick Open File — other.md")
 assert(prompt_count == 3 and #launched == 1)
 assert(options.shell == "none" and options.command[4] == "other.md")
 assert(options.exit.on_completion == true, "preview must close when the viewer exits")
+assert(viewer_checks == 2, "interactive selection must revalidate at launch")
 local second = actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
 assert(second.block_id == "preview2" and #launched == 2)
+assert(viewer_checks == 3, "explicit viewer must be validated only at launch")
 assert(launched[2].layout.block.label == "Quick Open File — src/main.go")
+local unavailable, message = pcall(actions.quick_open_file, ctx, { path = "src/main.go", viewer = "leaf" })
+assert(not unavailable and message:find("Viewer is unavailable or incompatible", 1, true))
+assert(#launched == 2 and not closed[second.block_id], "unavailable viewer must leave the preview unchanged")
 closed[second.block_id] = true
 local long_path = string.rep("世界/", 30) .. "file\nname.md"
 local third = actions.quick_open_file(ctx, { path = long_path, viewer = "bat" })
@@ -202,4 +209,12 @@ ctx.origin = "cli"
 local ok, err = pcall(actions.quick_open_file, ctx, { path = "src/main.go", viewer = "bat" })
 assert(not ok and err:find("Not a Git checkout", 1, true))
 assert(#file_pickers == 2 and #launched == 5 and remote_calls == 2)
+-- An explicit remote viewer needs only prepare and launch RPCs. Launch itself
+-- still checks availability before creating or replacing a preview.
+no_worktree = false
+closed[reopened.block_id] = true
+local checks = viewer_checks
+local remote = actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
+assert(remote.path == "src/main.go" and remote.viewer == "bat")
+assert(remote_calls == 4 and viewer_checks == checks + 1 and #launched == 6)
 print("Rex action tests passed")

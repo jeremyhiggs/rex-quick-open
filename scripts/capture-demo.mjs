@@ -108,10 +108,10 @@ try {
   };
   const run = async (binary, args, cwd = root) =>
     (await execute(binary, args, { cwd, env, timeout: 30000 })).stdout;
+  const rexctl = (...args) =>
+    run(rex, ["--autostart=false", "-S", endpoint, ...args]);
   const request = async (...args) =>
-    JSON.parse(
-      await run(rex, ["--autostart=false", "-S", endpoint, ...args, "--json"]),
-    );
+    JSON.parse(await rexctl(...args, "--json"));
   await Promise.all(
     [
       env.HOME,
@@ -223,10 +223,7 @@ try {
   if (identity.pid !== server.pid || identity.endpoint !== endpoint)
     throw new Error("Unexpected Rex server identity.");
   const session = JSON.parse(
-    await run(rex, [
-      "--autostart=false",
-      "-S",
-      endpoint,
+    await rexctl(
       "new",
       "Sample API",
       "--json",
@@ -237,34 +234,28 @@ try {
       "/bin/sh",
       "-c",
       'printf "Sample API workspace\\n$ git status --short\\n"; git status --short; printf "\\n$ "; exec /bin/sleep 300',
-    ]),
+    ),
   );
   const sessionView = await request("session", "inspect", session.session_id);
   const origin = sessionView.windows.find(
     (w) => w.window_id === sessionView.active_window_id,
   );
-  await run(rex, [
-    "--autostart=false",
-    "-S",
-    endpoint,
+  await rexctl(
     "block",
     "rename",
     "-s",
     session.session_id,
     origin.focused_block_id,
     "Terminal",
-  ]);
-  await run(rex, [
-    "--autostart=false",
-    "-S",
-    endpoint,
+  );
+  await rexctl(
     "window",
     "rename",
     "-s",
     session.session_id,
     origin.window_id,
     "Sample API",
-  ]);
+  );
   desktop = await launch(
     "/usr/bin/sandbox-exec",
     [
@@ -289,16 +280,13 @@ try {
   );
   // A fresh app identity can initially select its onboarding session. Explicitly
   // select the synthetic checkout before opening or capturing any palette.
-  await run(rex, [
-    "--autostart=false",
-    "-S",
-    endpoint,
+  await rexctl(
     "-C",
     client.client_id,
     "do",
     "session.select",
     `session_id=${session.session_id}`,
-  ]);
+  );
   const pid = String(desktop.pid);
   async function windows() {
     const result = await peek("window", "list", "--pid", pid);
@@ -382,15 +370,7 @@ try {
     await peek("press", "return", ...target(window), "--foreground");
     await delay(500);
   }
-  await run(rex, [
-    "--autostart=false",
-    "-S",
-    endpoint,
-    "-C",
-    client.client_id,
-    "do",
-    "client.palette.toggle",
-  ]);
+  await rexctl("-C", client.client_id, "do", "client.palette.toggle");
   let dialog = await picker();
   await type(dialog, "Quick Open File");
   await frame(dialog, "quick-open-palette", 1.8, /Quick Open File/i);

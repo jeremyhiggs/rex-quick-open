@@ -307,36 +307,35 @@ return function(config)
 					path = by_id[selected]
 				end
 			end
-			local choices = request(ctx, { operation = "viewers", root = root, path = path })
-			local items, available = {}, {}
-			for _, item in ipairs(choices) do
-				items[#items + 1] = {
-					id = item.id,
-					title = item.title,
-					detail = not item.available and item.reason or nil,
-					icon = "document",
-				}
-				available[item.id] = item.available
-			end
 			local viewer = args.viewer
-			if viewer and not available[viewer] then
-				error("Viewer is unavailable or incompatible", 0)
-			end
-			table.insert(items, 1, {
-				id = "back",
-				title = "Back to files",
-				detail = #items == 0 and "No compatible viewers" or nil,
-			})
-			while not viewer do
-				local selected = answer(rex.ui.pick({ title = "Open with…", items = items }))
-				if selected == nil then
-					return
+			if not viewer then
+				local choices = request(ctx, { operation = "viewers", root = root, path = path })
+				local items, available = {}, {}
+				for _, item in ipairs(choices) do
+					items[#items + 1] = {
+						id = item.id,
+						title = item.title,
+						detail = not item.available and item.reason or nil,
+						icon = "document",
+					}
+					available[item.id] = item.available
 				end
-				if selected == "back" then
-					path = nil
-					break
-				elseif available[selected] then
-					viewer = selected
+				table.insert(items, 1, {
+					id = "back",
+					title = "Back to files",
+					detail = #items == 0 and "No compatible viewers" or nil,
+				})
+				while not viewer do
+					local selected = answer(rex.ui.pick({ title = "Open with…", items = items }))
+					if selected == nil then
+						return
+					end
+					if selected == "back" then
+						path = nil
+						break
+					elseif available[selected] then
+						viewer = selected
+					end
 				end
 			end
 			if viewer then

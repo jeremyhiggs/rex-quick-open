@@ -1,6 +1,23 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestInitialPushAcceptsGitHashFormats(t *testing.T) {
+	for _, size := range []int{40, 64} {
+		if initial, err := initialPush(strings.Repeat("0", size)); err != nil || !initial {
+			t.Fatalf("zero hash of length %d: %v, %v", size, initial, err)
+		}
+		if initial, err := initialPush(strings.Repeat("a", size)); err != nil || initial {
+			t.Fatalf("nonzero hash of length %d: %v, %v", size, initial, err)
+		}
+	}
+	if _, err := initialPush(strings.Repeat("a", 41)); err == nil {
+		t.Fatal("invalid hash accepted")
+	}
+}
 
 func TestReleasePlan(t *testing.T) {
 	const changelog = "# Changelog\r\n\r\n## 0.10.0\r\n\r\n### Added\r\n\r\n- A feature.\r\n\r\n## 0.9.0\r\n\r\n- Earlier change.\r\n"

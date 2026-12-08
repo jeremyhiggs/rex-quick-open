@@ -13,6 +13,14 @@ import (
 const versionFile = "cmd/rex-quick-open/version.txt"
 
 var stableVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+var commitID = regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`)
+
+func initialPush(before string) (bool, error) {
+	if !commitID.MatchString(before) {
+		return false, fmt.Errorf("expected GitHub push before SHA")
+	}
+	return before == strings.Repeat("0", len(before)), nil
+}
 
 func releasePlan(before, after, changelog string) (tag, notes string, err error) {
 	if !stableVersion.MatchString(after) || (before != "" && !stableVersion.MatchString(before)) {
@@ -53,11 +61,9 @@ func releasePlan(before, after, changelog string) (tag, notes string, err error)
 
 func run() error {
 	before := os.Getenv("BEFORE_SHA")
-	if !regexp.MustCompile(`^[a-f0-9]{40}$`).MatchString(before) {
-		return fmt.Errorf("expected GitHub push before SHA")
-	}
-	if before == strings.Repeat("0", 40) {
-		return nil // Initial branch creation, not a version change.
+	initial, err := initialPush(before)
+	if err != nil || initial {
+		return err // Initial branch creation, not a version change.
 	}
 	var previous []byte
 	entry, err := exec.Command("git", "ls-tree", "--name-only", before, "--", versionFile).Output()

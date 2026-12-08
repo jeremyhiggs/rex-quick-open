@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"strings"
 	"testing"
 )
 
@@ -23,9 +24,14 @@ func BenchmarkDiscovery(b *testing.B) {
 	root := b.TempDir()
 	git(b, root, "init", "-q")
 	// Populate a representative tracked index without writing 100k disk files.
+	hash, err := gitOutput(context.Background(), root, "hash-object", "-w", "--stdin")
+	if err != nil {
+		b.Fatal(err)
+	}
+	oid := strings.TrimSpace(string(hash))
 	var index bytes.Buffer
 	for i := 0; i < 100000; i++ {
-		fmt.Fprintf(&index, "100644 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\ttracked/file-%06d.txt\n", i)
+		fmt.Fprintf(&index, "100644 %s\ttracked/file-%06d.txt\n", oid, i)
 	}
 	cmd := exec.Command("git", "update-index", "--index-info")
 	cmd.Dir = root

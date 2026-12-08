@@ -52,10 +52,16 @@ func run(args []string) error {
 		}
 		return jsonOut(map[string]string{"root": root})
 	case "scan":
-		if len(args) != 3 || (args[2] != "tracked" && args[2] != "untracked") {
-			return errors.New("usage: scan ROOT tracked|untracked")
+		if len(args) != 3 || (args[2] != "tracked" && args[2] != "untracked" && args[2] != "all") {
+			return errors.New("usage: scan ROOT tracked|untracked|all")
 		}
-		data, err := discover(ctx, args[1], args[2] == "tracked")
+		var data []byte
+		var err error
+		if args[2] == "all" {
+			data, err = discoverAll(ctx, args[1])
+		} else {
+			data, err = discover(ctx, args[1], args[2] == "tracked")
+		}
 		if err != nil {
 			return err
 		}

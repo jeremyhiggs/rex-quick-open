@@ -38,11 +38,14 @@ rex = {
 					assert(opts.timeout <= 6, "cross-host request must be bounded")
 					return { timed_out = true, ok = false }
 				end
-				if refresh_race and argv[4] == "untracked" then
+				if refresh_race and argv[4] == "all" then
 					refresh_race = false
 					files = files .. "newer.md\0"
 					actions.quick_open_backend({}, { operation = "refresh", root = root })
 					return response("obsolete.md\0")
+				end
+				if argv[4] == "all" then
+					return response(files .. "new.md\0")
 				end
 				return response(argv[4] == "tracked" and files or "new.md\0")
 			end

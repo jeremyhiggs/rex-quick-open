@@ -48,7 +48,7 @@ func worktree(ctx context.Context, cwd string) (string, error) {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 128 {
 			message := strings.TrimSpace(string(exit.Stderr))
-			if strings.HasPrefix(message, "fatal: not a git repository (or any of the parent directories)") ||
+			if strings.HasPrefix(message, "fatal: not a git repository (") ||
 				message == "fatal: this operation must be run in a work tree" {
 				return "", errNotWorktree
 			}
@@ -70,6 +70,10 @@ func discover(ctx context.Context, root string, tracked bool) ([]byte, error) {
 		return gitOutput(ctx, root, "ls-files", "-z", "--cached", "--deduplicate")
 	}
 	return gitOutput(ctx, root, "ls-files", "-z", "--others", "--exclude-standard")
+}
+
+func discoverAll(ctx context.Context, root string) ([]byte, error) {
+	return gitOutput(ctx, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate")
 }
 
 func paths(data []byte) []string {

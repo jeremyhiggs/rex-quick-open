@@ -192,7 +192,7 @@ printf '%s\0' "$@" > "$REX_QO_ARGS"
 }
 
 func TestLeafEditableFormatsUseTextReader(t *testing.T) {
-	for _, file := range []string{"data.csv", "data.TSV", "diagram.excalidraw"} {
+	for _, file := range []string{"data.csv", "data.TSV", "diagram.excalidraw", "notes.rtf"} {
 		want := []string{"open", "--type", "txt", file}
 		if got := leafArgs(file, true, nil); !slices.Equal(got, want) {
 			t.Fatalf("%s: args %v; want %v", file, got, want)

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -96,9 +97,14 @@ func register(args []string) error {
 		if a < 0 || b < a {
 			return errors.New("incomplete Quick Open configuration markers")
 		}
+		managed := strings.ReplaceAll(content[a:b], "\r\n", "\n")
+		if !strings.HasPrefix(managed, start+"\ndo\nlocal setup = (function()\n") ||
+			!strings.Contains(managed, "\nend)()\nsetup({helper = ") {
+			return errors.New("Quick Open configuration markers do not enclose a recognized registration")
+		}
 		content = content[:a] + content[b:]
 	}
-	loader := fmt.Sprintf("\n%s\ndo\nlocal setup = (function()\n%s\nend)()\nsetup({helper = %s, rex = %s, path = %s})\nend\n%s\n", start, plugin, luaString(exe), luaString(rexPath), luaString(bin+string(os.PathListSeparator)+os.Getenv("PATH")), end)
+	loader := fmt.Sprintf("\n%s\ndo\nlocal setup = (function()\n%s\nend)()\nsetup({helper = %s, rex = %s, path = %s, config_file = %s})\nend\n%s\n", start, plugin, luaString(exe), luaString(rexPath), luaString(bin+string(os.PathListSeparator)+os.Getenv("PATH")), luaString(path), end)
 	// Validate a candidate beside the real config before replacing anything.
 	candidate, err := os.CreateTemp(filepath.Dir(path), ".quick-open-*.lua")
 	if err != nil {
@@ -139,6 +145,17 @@ func register(args []string) error {
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("Quick Open registered, but Rex reload failed: %s; run rex config reload on this host", out)
+		}
+		// The server can use a custom config not visible in this process's
+		// environment. Do not claim registration succeeded in that server
+		// until its loaded action identifies this config and executable.
+		result, err := exec.Command(rexPath, "--autostart=false", "do", "quick_open_backend", "--json", "--args", `{"operation":"registration"}`).Output()
+		var loaded struct {
+			ConfigFile string `json:"config_file"`
+			Helper     string `json:"helper"`
+		}
+		if err != nil || json.Unmarshal(result, &loaded) != nil || loaded.ConfigFile != path || loaded.Helper != exe {
+			return errors.New("Rex did not load this Quick Open registration; register with --config PATH for the active server configuration, then reload it")
 		}
 		fmt.Printf("Rex command palette reloaded: %s", out)
 	} else {

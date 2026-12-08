@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -83,6 +84,13 @@ func TestDiscovery(t *testing.T) {
 	}
 	if !reflect.DeepEqual(paths(other), []string{".gitignore", "sub/你好 [x].txt"}) {
 		t.Fatalf("other = %q", paths(other))
+	}
+	all, err := discoverAll(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := paths(all); !slices.Equal(got, []string{".gitignore", "sub/你好 [x].txt", "tracked file.md"}) {
+		t.Fatalf("combined discovery = %q", got)
 	}
 }
 

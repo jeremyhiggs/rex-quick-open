@@ -97,7 +97,7 @@ func leafArgs(p string, text bool, header []byte) []string {
 			return []string{"open", "--type", "md", p}
 		}
 		return nil
-	case ".csv", ".tsv", ".excalidraw":
+	case ".csv", ".tsv", ".excalidraw", ".rtf":
 		if text {
 			return []string{"open", "--type", "txt", p}
 		}
@@ -128,14 +128,21 @@ func leafArgs(p string, text bool, header []byte) []string {
 	return nil
 }
 
+func probeCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, exe, args...)
+	// A wrapper's child may keep the captured pipes open after cancellation.
+	cmd.WaitDelay = 250 * time.Millisecond
+	return cmd
+}
+
 // Other programs named leaf exist; don't treat an unrelated executable or an
 // unverified old reader as a supported version of Leaf Reader.
 func leafUnavailable(ctx context.Context, exe string) string {
-	help, err := exec.CommandContext(ctx, exe, "--help").Output()
+	help, err := probeCommand(ctx, exe, "--help").Output()
 	if err != nil || !bytes.Contains(help, []byte("leaf [open]")) || !bytes.Contains(help, []byte("--type")) {
 		return "Leaf Reader not installed"
 	}
-	version, err := exec.CommandContext(ctx, exe, "version").Output()
+	version, err := probeCommand(ctx, exe, "version").Output()
 	var major, minor, patch int
 	if err != nil {
 		return "Cannot verify Leaf Reader version"
@@ -147,7 +154,7 @@ func leafUnavailable(ctx context.Context, exe string) string {
 }
 
 func icatUnavailable(ctx context.Context, exe string) string {
-	help, err := exec.CommandContext(ctx, exe, "icat", "--help").CombinedOutput()
+	help, err := probeCommand(ctx, exe, "icat", "--help").CombinedOutput()
 	if err != nil {
 		return "Kitty icat not available"
 	}
@@ -162,7 +169,7 @@ func icatUnavailable(ctx context.Context, exe string) string {
 func timgUnavailable(ctx context.Context, exe string) string {
 	// timg can be compiled without FFmpeg/video support. Its detailed version
 	// report prints the Video decoding component only when built with it.
-	version, err := exec.CommandContext(ctx, exe, "--version").CombinedOutput()
+	version, err := probeCommand(ctx, exe, "--version").CombinedOutput()
 	if err != nil || !bytes.Contains(version, []byte("Video decoding ")) {
 		return "timg with video decoding required"
 	}

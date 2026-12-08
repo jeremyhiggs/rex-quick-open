@@ -65,18 +65,18 @@ return function(config)
 	local function refresh(root, deadline)
 		local marker = { started = os.time() }
 		refreshing[root] = marker
-		local ok, tracked, other = pcall(function()
-			return scan(root, "tracked", deadline), scan(root, "untracked", deadline)
-		end)
+		-- A single combined ls-files invocation fits the backend action's
+		-- lifetime even when discovery needs the full helper timeout.
+		local ok, files = pcall(scan, root, "all", deadline)
 		-- A newer refresh owns publication if this one was superseded.
 		if refreshing[root] == marker then
 			refreshing[root] = nil
 			if ok then
-				return snapshot(root, tracked, other)
+				return snapshot(root, files, "")
 			end
 		end
 		if not ok then
-			error(tracked, 0)
+			error(files, 0)
 		end
 		return cache[root]
 	end
@@ -94,11 +94,11 @@ return function(config)
 	-- same in-memory cache even while the native picker is awaiting an answer.
 	local function start_refresh(root)
 		if refreshing[root] and os.time() - refreshing[root].started < 30 then
-			return
+			return true
 		end
 		local endpoint = primary_endpoint()
 		if not endpoint then
-			return
+			return false
 		end
 		refreshing[root] = { started = os.time() }
 		local args = checked(rex.json.encode({ operation = "refresh", root = root }))
@@ -122,14 +122,17 @@ return function(config)
 		if not child then
 			refreshing[root] = nil
 		end
+		return child ~= nil
 	end
 
 	local function refresh_for_request(root, deadline)
 		local ok, item = pcall(refresh, root, deadline)
 		if not ok then
 			if item == timed_out and deadline then
-				start_refresh(root)
-				error("Refresh continues in the background; reopen Quick Open when ready", 0)
+				if start_refresh(root) then
+					error("Refresh continues in the background; reopen Quick Open when ready", 0)
+				end
+				error("Refresh timed out and could not restart; retry Quick Open", 0)
 			end
 			error(item, 0)
 		end
@@ -144,7 +147,9 @@ return function(config)
 		-- Rex's cross-server reply expires after ten seconds. Reserve time for
 		-- transport and process termination; detached refreshes have no such RPC deadline.
 		local deadline = args.cross_host and os.time() + 6 or nil
-		if args.operation == "prepare" then
+		if args.operation == "registration" then
+			return { config_file = config.config_file, helper = helper }
+		elseif args.operation == "prepare" then
 			local location = decode({ "root", args.cwd }, nil, deadline)
 			if location.not_worktree then
 				return location
@@ -156,15 +161,19 @@ return function(config)
 					error(tracked, 0)
 				end
 				if not ok then
-					snapshot(root, "", nil)
-				elseif tracked == "" then
-					local other_ok, other = pcall(scan, root, "untracked", deadline)
-					if not other_ok and other ~= timed_out then
-						error(other, 0)
+					tracked = ""
+				end
+				local other
+				if ok and tracked == "" then
+					local other_ok, discovered = pcall(scan, root, "untracked", deadline)
+					if not other_ok and discovered ~= timed_out then
+						error(discovered, 0)
 					end
-					snapshot(root, tracked, other_ok and other or nil)
-				else
-					snapshot(root, tracked, nil)
+					other = other_ok and discovered or nil
+				end
+				-- Another open may have completed discovery while this one waited.
+				if not cache[root] then
+					snapshot(root, tracked, other)
 				end
 			end
 			start_refresh(root)
@@ -175,11 +184,11 @@ return function(config)
 		elseif args.operation == "search" then
 			local item = checked(cache[root], "Reopen Quick Open to reload this checkout")
 			local query = args.query or ""
-			if query ~= "" and not item.complete then
+			if query ~= "" and (not item.complete or refreshing[root]) then
 				item = refresh_for_request(root, deadline)
 			end
 			local result = decode({ "search", query, tostring(args.limit or limit) }, item.files, deadline)
-			result.partial = not item.complete
+			result.partial = not item.complete or refreshing[root] ~= nil
 			return result
 		elseif args.operation == "viewers" then
 			return decode({ "viewers", root, args.path }, nil, deadline)

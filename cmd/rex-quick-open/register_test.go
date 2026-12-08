@@ -111,6 +111,10 @@ if [ "$1" = --autostart=false ] && [ "$2" = config ] && [ "$3" = reload ]; then
   touch "$REX_TEST_RELOAD"
   exit 0
 fi
+if [ "$1" = --autostart=false ] && [ "$2" = do ] && [ "$3" = quick_open_backend ]; then
+  printf '{"config_file":"%s","helper":"%s"}\n' "$REX_TEST_CONFIG" "$REX_TEST_EXE"
+  exit 0
+fi
 exit 1
 `
 	if err := os.WriteFile(filepath.Join(toolDir, "rex"), []byte(stub), 0755); err != nil {
@@ -122,12 +126,23 @@ exit 1
 	t.Setenv("REX_CONFIG", "")
 	marker := filepath.Join(root, "reloaded")
 	t.Setenv("REX_TEST_RELOAD", marker)
+	config := filepath.Join(root, "config", "rex", "init.lua")
+	t.Setenv("REX_TEST_CONFIG", config)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("REX_TEST_EXE", exe)
 	if err := run([]string{"register"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{filepath.Join(root, "config", "rex", "init.lua"), marker} {
+	for _, path := range []string{config, marker} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatal(err)
 		}
+	}
+	t.Setenv("REX_TEST_CONFIG", filepath.Join(root, "other.lua"))
+	if err := run([]string{"register"}); err == nil || !strings.Contains(err.Error(), "did not load this") {
+		t.Fatalf("wrong active config reported as success: %v", err)
 	}
 }

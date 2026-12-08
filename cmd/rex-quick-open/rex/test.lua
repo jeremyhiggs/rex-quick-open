@@ -1,0 +1,205 @@
+-- Exercise the same native picker action with a deterministic Rex API fixture.
+local actions, prompts, launched = {}, {}, {}
+local root = "/worktree"
+local files = "other.md\0src/main.go\0"
+local next_id = 0
+local prompt_count = 0
+local current = "origin"
+local options
+local closed = {}
+local large_repo = false
+local file_pickers = {}
+local children = {}
+local no_worktree = false
+local remote_calls = 0
+local function response(stdout)
+	return { ok = true, stdout = stdout }
+end
+rex = {
+	action = function(a)
+		actions[a.name] = a.run
+	end,
+	exec = setmetatable({}, {
+		__call = function(_, argv, opts)
+			local operation = argv[2]
+			if operation == "root" then
+				return response(no_worktree and { not_worktree = true } or { root = root })
+			end
+			assert(not no_worktree, "must not search or scan outside a checkout")
+			if operation == "scan" then
+				return response(argv[4] == "tracked" and files or "new.md\0")
+			end
+			if operation == "search" then
+				assert(opts.stdin:find("main.go", 1, true))
+				if large_repo then
+					if argv[3] == "hidden" then
+						return response({
+							count = 1,
+							matches = { { title = "hidden.txt", directory = "z", path = "z/hidden.txt" } },
+						})
+					end
+					assert(argv[3] == "")
+					local matches = {}
+					assert(argv[4] == "1998")
+					for i = 1, 1998 do
+						matches[i] = { title = "file" .. i, directory = "src", path = "src/file" .. i }
+					end
+					return response({ count = 2001, matches = matches })
+				end
+				return response({
+					count = 2,
+					matches = {
+						{ title = "other.md", directory = ".", path = "other.md" },
+						{ title = "main.go", directory = "src", path = "src/main.go" },
+					},
+				})
+			end
+			if operation == "viewers" then
+				return response({
+					{ id = "bat", title = "bat", available = true },
+					{ id = "leaf", title = "leaf", available = false, reason = "Not installed" },
+				})
+			end
+			error("unexpected operation " .. operation)
+		end,
+	}),
+	json = {
+		decode = function(v)
+			return v
+		end,
+		encode = function(v)
+			return v
+		end,
+	},
+	server = function(host)
+		assert(host == "remote")
+		return {
+			call = function(method, args)
+				assert(method == "client.action" and args.action == "quick_open_backend")
+				remote_calls = remote_calls + 1
+				return { result = actions.quick_open_backend({}, args.args) }
+			end,
+		}
+	end,
+	call = function(method, args)
+		if method == "com.superlogical.terminal.process" then
+			assert(args.block_id == "origin")
+			return { foreground = { cwd = root } }
+		end
+		if method == "server.status" then
+			return { listeners = { { primary = true, endpoint = "unix:///sample/rex.sock" } } }
+		end
+		if method == "block.close" then
+			assert(args.block_id == "preview1")
+			closed[args.block_id] = true
+			return {}
+		end
+		error("unexpected method " .. method)
+	end,
+	session = {
+		describe_block = function(args)
+			assert(args.block_id ~= "wrong")
+			if closed[args.block_id] then
+				return nil, "block not found"
+			end
+			return {}
+		end,
+		new_split = function(args)
+			assert(args.anchor_id == "origin" and args.direction == "horizontal" and args.side == "after")
+			options = args.layout.block.options
+			next_id = next_id + 1
+			launched[#launched + 1] = args
+			return { block_ids = { "preview" .. next_id } }
+		end,
+	},
+	ui = {
+		pick = function(args)
+			prompt_count = prompt_count + 1
+			if args.title == "Open with…" then
+				assert(args.items[1].id == "back")
+				assert(args.items[3].detail == "Not installed")
+				assert(args.items[3].subtitle == nil, "unavailability should only be shown once")
+				assert(args.items[2].detail == nil)
+			else
+				file_pickers[#file_pickers + 1] = args
+			end
+			current = "wrong" -- Focus changes must not affect the captured origin.
+			local selected = table.remove(prompts, 1)
+			if selected == "cancel" then
+				return nil, "cancelled"
+			end
+			return selected
+		end,
+	},
+}
+rex.exec.start = function(argv, opts)
+	assert(opts.detach)
+	children[#children + 1] = argv
+	return {}
+end
+assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
+local ctx = { session_id = "session", block_id = current, client_id = "client" }
+prompts = { "1", "leaf", "bat" }
+local first = actions.quick_open_file(ctx, {})
+assert(first.block_id == "preview1" and first.path == "other.md")
+assert(launched[1].layout.block.label == "Quick Open File — other.md")
+assert(prompt_count == 3 and #launched == 1)
+assert(options.shell == "none" and options.command[4] == "other.md")
+assert(options.exit.on_completion == true, "preview must close when the viewer exits")
+local second = actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
+assert(second.block_id == "preview2" and #launched == 2)
+assert(launched[2].layout.block.label == "Quick Open File — src/main.go")
+closed[second.block_id] = true
+local long_path = string.rep("世界/", 30) .. "file\nname.md"
+local third = actions.quick_open_file(ctx, { path = long_path, viewer = "bat" })
+assert(third.block_id == "preview3" and #launched == 3)
+local label = launched[3].layout.block.label
+assert(#label <= 128 and label:find("Quick Open File — …", 1, true) == 1)
+assert(label:sub(-#"file�name.md") == "file�name.md")
+assert(options.command[4] == long_path, "only the label may be shortened or sanitized")
+large_repo = true
+for i = 1, 1999 do
+	files = files .. "src/file" .. i .. "\0"
+end
+assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
+file_pickers = {}
+prompts = { { text = "hidden" }, "1", "bat" }
+local large = actions.quick_open_file(ctx, {})
+assert(large.path == "z/hidden.txt", "a query can find files outside the first page")
+assert(#file_pickers == 2 and #file_pickers[1].items == 2000)
+assert(file_pickers[1].allow_other and file_pickers[1].title:find("1998 of 2001", 1, true))
+assert(file_pickers[2].items[2].title == "hidden.txt")
+assert(file_pickers[1].items[1].id == "back")
+-- Back returns to the previous file results, retaining the full-worktree query.
+closed[large.block_id] = true
+file_pickers = {}
+prompts = { { text = "hidden" }, "1", "back", "1", "bat" }
+local reopened = actions.quick_open_file(ctx, {})
+assert(reopened.path == "z/hidden.txt" and #file_pickers == 3)
+assert(file_pickers[3].items[2].title == "hidden.txt")
+assert(#launched == 5, "Back must not launch a preview")
+prompts = { "back" }
+assert(actions.quick_open_file(ctx, {}) == nil)
+local back = children[#children]
+assert(back[5] == "-C" and back[6] == ctx.client_id and back[9]:find("client.palette.toggle", 1, true))
+assert(#launched == 5, "Back to palette must not launch a preview")
+-- An ordinary directory is an expected condition, not an empty file list or
+-- a Git execution failure. Palette callers can return or cancel; CLI callers
+-- receive an actionable error without a prompt.
+no_worktree = true
+ctx.origin = "palette"
+file_pickers = {}
+prompts = { "back" }
+assert(actions.quick_open_file(ctx, {}) == nil)
+assert(file_pickers[1].title == "Not a Git checkout" and #file_pickers[1].items == 1)
+assert(file_pickers[1].items[1].id == "back")
+assert(children[#children][9]:find("client.palette.toggle", 1, true))
+ctx.server = "remote"
+prompts = { "cancel" }
+assert(actions.quick_open_file(ctx, {}) == nil and remote_calls == 1)
+assert(file_pickers[2].title == "Not a Git checkout")
+ctx.origin = "cli"
+local ok, err = pcall(actions.quick_open_file, ctx, { path = "src/main.go", viewer = "bat" })
+assert(not ok and err:find("Not a Git checkout", 1, true))
+assert(#file_pickers == 2 and #launched == 5 and remote_calls == 2)
+print("Rex action tests passed")

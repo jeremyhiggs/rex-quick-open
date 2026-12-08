@@ -1,0 +1,97 @@
+[tools]
+go = "1.27.4"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
+lua = "5.1.5"
+stylua = "2.6.0"
+lua-language-server = "3.19.2"
+actionlint = "1.7.12"
+taplo = "0.10.0"
+node = "24.22.2"
+oxlint = "1.96.0"
+"npm:prettier" = "3.8.1"
+"npm:markdownlint-cli2" = "0.24.2"
+
+[tasks.build]
+run = "go build -trimpath -o dist/ ./cmd/rex-quick-open"
+
+[tasks."build:linux-amd64"]
+env = { GOOS = "linux", GOARCH = "amd64", CGO_ENABLED = "0" }
+run = "go build -trimpath -o dist/rex-quick-open-linux-amd64 ./cmd/rex-quick-open"
+
+[tasks."build:linux-arm64"]
+env = { GOOS = "linux", GOARCH = "arm64", CGO_ENABLED = "0" }
+run = "go build -trimpath -o dist/rex-quick-open-linux-arm64 ./cmd/rex-quick-open"
+
+[tasks."build:windows-amd64"]
+env = { GOOS = "windows", GOARCH = "amd64", CGO_ENABLED = "0" }
+run = "go build -trimpath -o dist/rex-quick-open-windows-amd64.exe ./cmd/rex-quick-open"
+
+[tasks."build:windows-arm64"]
+env = { GOOS = "windows", GOARCH = "arm64", CGO_ENABLED = "0" }
+run = "go build -trimpath -o dist/rex-quick-open-windows-arm64.exe ./cmd/rex-quick-open"
+
+[tasks."build:macos-amd64"]
+env = { GOOS = "darwin", GOARCH = "amd64", CGO_ENABLED = "0" }
+run = "go build -trimpath -o dist/rex-quick-open-darwin-amd64 ./cmd/rex-quick-open"
+
+[tasks."build:macos-arm64"]
+env = { GOOS = "darwin", GOARCH = "arm64", CGO_ENABLED = "0" }
+run = "go build -trimpath -o dist/rex-quick-open-darwin-arm64 ./cmd/rex-quick-open"
+
+[tasks.package]
+description = "Build all six release binaries and generate SHA256SUMS"
+run = [
+  "mise run build:linux-amd64",
+  "mise run build:linux-arm64",
+  "mise run build:macos-amd64",
+  "mise run build:macos-arm64",
+  "mise run build:windows-amd64",
+  "mise run build:windows-arm64",
+  "go run ./cmd/release-assets dist",
+]
+
+[tasks."test:package"]
+description = "Verify the release binaries against SHA256SUMS"
+run = "go run ./cmd/release-assets -check dist"
+
+[tasks.test]
+run = ["go test -race ./...", "lua cmd/rex-quick-open/rex/test.lua"]
+
+[tasks.format]
+run = [
+  "gofmt -w .",
+  "stylua cmd/rex-quick-open/rex",
+  "taplo format mise.toml",
+  "prettier --write README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml",
+]
+
+[tasks.lint]
+run = [
+  'test -z "$(gofmt -l .)"',
+  "go vet ./...",
+  "stylua --check cmd/rex-quick-open/rex",
+  "taplo format --check mise.toml",
+  "actionlint",
+  "taplo lint mise.toml",
+  "prettier --check README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml",
+  "oxlint scripts",
+  "node --check scripts/capture-demo.mjs",
+  "markdownlint-cli2",
+  "lua-language-server --check cmd/rex-quick-open/rex --checklevel Warning",
+]
+
+[tasks.validate]
+run = ["mise run lint", "mise run test", "mise run build"]
+
+[tasks.bench]
+run = "go test -run '^$' -bench Benchmark -benchmem ./..."
+
+[tasks.audit]
+description = "Check the Go standard library and dependencies for known vulnerabilities"
+run = "govulncheck ./..."
+
+[tasks."capture:demo"]
+description = "Capture native Rex Quick Open in a disposable macOS server and window"
+depends = ["build"]
+tools = { "github:openclaw/Peekaboo" = "4.9.10", ffmpeg = "9.1.0" }
+run = "node scripts/capture-demo.mjs"

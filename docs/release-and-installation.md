@@ -83,16 +83,15 @@ The `test:release-binary` task uses the same complete manifest check as
 `test:package`, then executes the binary for `PLATFORM` and `ARCH`.
 See [repository instructions](../AGENTS.md) for code and prose linting.
 
-Source builds remain available. Mac binaries are not Developer ID-signed or
-notarized. Native execution checks do not guarantee Gatekeeper acceptance.
-Keep Gatekeeper on. Do not remove quarantine attributes.
+You can build from source. Mac builds lack Developer ID signatures and
+notarization. Gatekeeper can block a build even if it passed its tests.
+Keep Gatekeeper on. Leave quarantine attributes in place.
 
 ### Dependency security
 
-Run the [dependency audit](../.github/workflows/dependency-audit.yml) daily at
-00:00 UTC, on request, and before publication. Quick Open uses `govulncheck`.
-Enable Dependabot alerts but not automated update PRs.
-Review each update and apply it by hand.
+Run the [dependency audit](../.github/workflows/dependency-audit.yml) at
+00:00 UTC each day, on request, and before each release. Quick Open uses `govulncheck`.
+Turn on Dependabot alerts but turn off update PRs. Review and apply each update by hand.
 
 ## Installation and registration
 
@@ -104,10 +103,10 @@ mise use -g github:jeremyhiggs/rex-quick-open@0.1.0
 mise x -- rex-quick-open register
 ```
 
-Mise installs the binary for the host and tracks the version globally.
-Private releases require repository read access. If mise is unavailable,
-download and verify the release asset before placing it at a stable executable path.
-Do not add shell scripts for installation or Homebrew taps.
+Mise installs the binary for the host and tracks the global version.
+You need read access to the repo for private releases. If mise is not on the
+host, download the binary and verify it. Put it at a path that will not change.
+Do not add install scripts or Homebrew taps.
 
 The [register command](../cmd/rex-quick-open/register.go) must do the following:
 

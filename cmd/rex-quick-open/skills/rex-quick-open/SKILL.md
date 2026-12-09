@@ -39,12 +39,12 @@ rex --autostart=false -S HOST block ls -s SESSION --json
 rex --autostart=false -S HOST actions --json
 ```
 
-Reuse an existing suitable binary if both `quick_open_file` and
-`quick_open_backend` are registered. Otherwise, ask for authorization to
-install, register, or upgrade on that host. If only registration is missing,
-run the existing binary's `register` command. Verify the requested release tag
-(for example, `gh release view v0.1.0 --repo jeremyhiggs/rex-quick-open`).
-If the build has no release yet, ask first.
+If both `quick_open_file` and `quick_open_backend` are registered, reuse a
+binary that meets the request. If not, ask before you install, register, or
+upgrade on that host. If you only need to register it, run `register` on the
+installed binary. Verify the release tag the user wants (for example,
+`gh release view v0.1.0 --repo jeremyhiggs/rex-quick-open`).
+Ask before you use a build that has no release yet.
 
 ### Install with mise
 
@@ -62,12 +62,21 @@ terminal or its environment. If diagnostics are necessary, add
 
 ### Install a verified binary
 
-If the host cannot use mise or access releases, check its OS and CPU type.
-Use `uname -sm` on macOS/Linux or PowerShell
-`[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` on Windows.
+If the host lacks mise or cannot reach releases, check its OS and CPU type.
 
-Select `rex-quick-open-{darwin,linux,windows}-{amd64,arm64}`. Add `.exe` for
-Windows. Apple Silicon uses `arm64`. Intel uses `amd64`.
+On Mac or Linux, run `uname -sm`. On Windows, run this in PowerShell:
+
+<!-- Vale counts the .NET identifier as prose. -->
+<!-- vale Direct.Ease = NO -->
+
+```powershell
+[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+```
+
+<!-- vale Direct.Ease = YES -->
+
+Pick `rex-quick-open-{darwin,linux,windows}-{amd64,arm64}`. On Windows, add
+`.exe`. Use `arm64` on Apple Silicon and `amd64` on Intel.
 
 For Linux AMD64, create a local download directory first. Then run:
 
@@ -83,11 +92,11 @@ If `gh release verify-asset` is unavailable, verify the binary against its
 exact `SHA256SUMS` entry using `sha256sum`, `shasum -a 256`, or
 `Get-FileHash -Algorithm SHA256`. If the checksums do not match, stop.
 
-Resolve the target home directory first. Replace `REMOTE_BIN_DIR` with a stable
-absolute per-user executable directory, such as its `.local/bin` subdirectory.
-Create it if necessary. Overwrite an existing binary only for an authorized
-upgrade. On Windows, use `/C:/...` in the copy destination, keep `.exe`, and
-omit `chmod`. Keep the registered binary when you remove temporary files.
+Find the user's home directory on the host first. Replace `REMOTE_BIN_DIR`
+with a full path to a bin directory for that user, such as `.local/bin` in
+their home. If the path does not exist, create it. Only replace a binary for
+an upgrade the user approved. On Windows, use `/C:/...` as the path prefix.
+Keep `.exe` and skip `chmod`. Keep the binary in place when you clean up.
 
 ### Verify and open
 

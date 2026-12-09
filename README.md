@@ -42,8 +42,8 @@ chmod +x ~/.local/bin/rex-quick-open
 ```
 
 On Windows, place the binary in a stable location and run its `register` command.
-Mac binaries lack Developer ID signatures and notarization. Gatekeeper can ask
-for your approval before they run.
+Mac builds are not signed with a Developer ID or notarized. Gatekeeper can
+ask you to let them run.
 
 ### Install on a remote Rex host
 

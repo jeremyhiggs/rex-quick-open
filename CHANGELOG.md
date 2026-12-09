@@ -1,7 +1,7 @@
 # Changelog
 
-This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
-and uses [Semantic Versioning](https://semver.org/).
+We use [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) for these notes
+and [Semantic Versioning](https://semver.org/) for versions.
 
 ## [0.1.0] - 2026-12-09
 

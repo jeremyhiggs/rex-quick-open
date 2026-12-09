@@ -6,7 +6,7 @@ For Rex Quick Open and similar standalone CLI tools:
 - Mise installs binaries and manages versions.
 - The application registers its own integration.
 
-Installed binaries need no separate language runtime.
+The tools run without a separate language runtime.
 
 ## Releases
 
@@ -68,7 +68,7 @@ The [CI workflow](../.github/workflows/ci.yml) follows this sequence:
 GitHub is the sole publisher of official binaries. Local cross-builds are
 preflight checks, not release artifacts. Enable
 [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
-before publishing the first release. CI checks the exact tag and uses
+before you publish the first release. CI checks the exact tag. It uses
 [`gh release verify`](https://cli.github.com/manual/gh_release_verify) to check
 the signed release attestation.
 
@@ -85,14 +85,14 @@ See [repository instructions](../AGENTS.md) for code and prose linting.
 
 Source builds remain available. Mac binaries are not Developer ID-signed or
 notarized. Native execution checks do not guarantee Gatekeeper acceptance.
-Do not disable Gatekeeper or remove quarantine attributes.
+Keep Gatekeeper on. Do not remove quarantine attributes.
 
 ### Dependency security
 
 Run the [dependency audit](../.github/workflows/dependency-audit.yml) daily at
 00:00 UTC, on request, and before publication. Quick Open uses `govulncheck`.
 Enable Dependabot alerts but not automated update PRs.
-Review and apply dependency updates manually.
+Review each update and apply it by hand.
 
 ## Installation and registration
 
@@ -107,9 +107,9 @@ mise x -- rex-quick-open register
 Mise installs the binary for the host and tracks the version globally.
 Private releases require repository read access. If mise is unavailable,
 download and verify the release asset before placing it at a stable executable path.
-Do not add custom shell installers or Homebrew taps.
+Do not add shell scripts for installation or Homebrew taps.
 
-The separate [register command](../cmd/rex-quick-open/register.go) must:
+The [register command](../cmd/rex-quick-open/register.go) must do the following:
 
 - Reference the existing absolute executable path without copying it.
 - Check the proposed configuration before replacing it.
@@ -124,13 +124,13 @@ reloading the live Rex server. Install and register on the host that runs the to
 
 ## Agent integration
 
-Embed [agent instructions](../cmd/rex-quick-open/skills/rex-quick-open/SKILL.md)
-in the executable and expose them through a read-only command:
+Build the [agent instructions](../cmd/rex-quick-open/skills/rex-quick-open/SKILL.md)
+into the tool. Print them with a read-only command:
 
 ```sh
 rex-quick-open skill
 ```
 
-Do not install a separate user-level skill. Include instructions for authorized
-remote setup, version-pinned installation, verified binary fallback, registration,
-and verification of the installed version and actions.
+Do not install a separate user-level skill. Explain how to set up a remote host
+with approval. Include steps to pin the version, verify a fallback binary, register
+the tool, and check the installed version and actions.

@@ -1,4 +1,3 @@
 /dist/
 /.artifacts/
 /.vale/styles/*
-!/.vale/styles/Project/

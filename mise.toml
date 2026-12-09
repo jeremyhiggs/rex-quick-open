@@ -106,7 +106,7 @@ run = [
   "shfmt -i 2 -ci -w scripts/*.sh",
   "taplo format mise.toml",
   "dprint fmt .vale.ini",
-  "prettier --write AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml .golangci.yml .oxlintrc.json .dprint.json .vale/styles/Project",
+  "prettier --write AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml .golangci.yml .oxlintrc.json .dprint.json",
 ]
 
 [tasks.lint]
@@ -125,7 +125,7 @@ run = [
   "zizmor --offline --min-severity low .github/workflows",
   "taplo lint mise.toml",
   "dprint check .vale.ini",
-  "prettier --check AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml .golangci.yml .oxlintrc.json .dprint.json .vale/styles/Project",
+  "prettier --check AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml .golangci.yml .oxlintrc.json .dprint.json",
   "oxlint scripts",
   "node --check scripts/capture-demo.mjs",
   "markdownlint-cli2",

@@ -21,8 +21,10 @@ Format and lint each language with its pinned tools in `mise.toml`:
 | TOML          | Taplo              | Taplo                              |
 | INI           | dprint             | Vale configuration validation      |
 
-Run `mise run lint:smells` for Go complexity, cross-language duplication, and
-prose checks. Oxlint checks JavaScript complexity during `mise run lint`.
+Run `mise run lint:smells` to find complex Go code, repeated code, and wordy
+prose. Oxlint checks JavaScript complexity in `mise run lint`.
+Vale uses the pinned Voices and Direct styles with write-good. Review reading
+ease warnings; keep the technical terms when they are needed for accuracy.
 
 See [release and installation approach](docs/release-and-installation.md) for the
 release gates and shared publishing pattern.

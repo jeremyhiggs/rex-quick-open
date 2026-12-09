@@ -4,12 +4,12 @@ Find and preview files in local or remote Git worktrees from the Rex command
 palette. Quick Open opens a read-only preview beside the originating terminal.
 It needs no separate language runtime.
 
-![Quick Open File demo: search, choose a viewer, and preview the file](docs/assets/quick-open-demo.gif)
+![Quick Open File demo showing search, viewer choice, and file preview](docs/assets/quick-open-demo.gif)
 
 ## Installation
 
-Install Git, Rex, and your preferred viewers on the checkout host.
-Quick Open never installs dependencies automatically.
+Install Git, Rex, and the viewers you want on the checkout host.
+Quick Open never installs other tools for you.
 
 ### Install with mise
 
@@ -42,8 +42,8 @@ chmod +x ~/.local/bin/rex-quick-open
 ```
 
 On Windows, place the binary in a stable location and run its `register` command.
-Mac binaries are not Developer ID-signed or notarized. Gatekeeper can require
-approval.
+Mac binaries lack Developer ID signatures and notarization. Gatekeeper can ask
+for your approval before they run.
 
 ### Install on a remote Rex host
 
@@ -56,8 +56,8 @@ rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise use -g
 rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise x -- rex-quick-open register
 ```
 
-If the remote host cannot use mise or access releases, copy a verified binary
-with `rex cp`. See the [remote setup instructions](cmd/rex-quick-open/skills/rex-quick-open/SKILL.md#set-up-a-remote-host).
+If the remote host cannot use mise or access releases, use `rex cp` instead.
+Verify the binary before copying it. See [remote host setup](cmd/rex-quick-open/skills/rex-quick-open/SKILL.md#set-up-a-remote-host).
 
 ## Usage
 
@@ -67,9 +67,8 @@ with `rex cp`. See the [remote setup instructions](cmd/rex-quick-open/skills/rex
 4. Select a viewer from **Open with…** and press Enter.
 5. Quit the viewer to close the preview pane.
 
-On iOS, enable **Remote Control** in Rex Settings → General for automatic
-preview navigation. Otherwise, Quick Open opens the preview and reports a
-navigation error.
+On iOS, turn on **Remote Control** in Rex Settings → General to switch to the
+preview. Without it, Quick Open opens the pane but reports a navigation error.
 
 ![Native Rex file picker showing matching filenames and paths](docs/assets/quick-open-search.png)
 
@@ -108,8 +107,8 @@ same terminal reuse the preview position.
 | MP4, MOV, WebM, MKV and other common video containers | `timg` (video-enabled build)                          |
 
 [Leaf Reader](https://github.com/DeepanshuMishraa/leaf) requires version 0.21.0
-or newer. Quick Open uses an isolated read-only keymap without changing your
-usual Leaf configuration.
+or newer. Quick Open uses its own read-only keymap. It does not change your
+Leaf configuration.
 
 [Kitty icat](https://sw.kovidgoyal.net/kitty/kittens/icat/) uses the `kitten`
 executable. Press a key to close its image preview.
@@ -129,7 +128,7 @@ rex-quick-open skill
 Specify the session and block IDs if the origin is ambiguous. Use `--query`
 to start with a search. Omit `--viewer` to choose a viewer interactively.
 The `skill` command prints [embedded agent instructions](cmd/rex-quick-open/skills/rex-quick-open/SKILL.md).
-No separate skill installation is necessary. Run `rex-quick-open --help` for all options.
+There is no separate skill to install. Run `rex-quick-open --help` for all options.
 
 ### Troubleshooting
 
@@ -171,15 +170,15 @@ unbenchmarked. Run `mise run bench` to reproduce the Go benchmarks.
 Run `mise install`, `mise run format`, and `mise run validate`.
 See [repository instructions](AGENTS.md) for lint and maintainability checks.
 GitHub CI builds six binary variants, verifies their checksums, and runs the
-native Mac binaries. Sample binaries also passed live tests on Apple Silicon
-and Linux x86-64, including a remote preview from Mac to Linux.
+native Mac binaries. Sample builds passed live tests on Apple Silicon and Linux
+x86-64. The tests included a preview from Mac to a Linux host.
 
 To install from source, run `mise run build`. Copy the executable from `dist/`
 to a stable location, then register it.
 
-On macOS, run `mise run capture:demo` to recreate the captures with a disposable
-Rex server and window. This task needs Rex, `bat`, and the signed Peekaboo app
-with screen recording and Accessibility permissions.
+On macOS, run `mise run capture:demo` to make new captures in a temporary Rex
+server and window. This task needs Rex, `bat`, and the signed Peekaboo app.
+Grant Peekaboo screen recording and Accessibility permissions.
 
-A manual version change and matching changelog entry merged into `main`
-trigger release publication. See the [release and installation approach](docs/release-and-installation.md).
+To publish a release, update the version and add matching changelog notes.
+Merge the PR into `main`. See [how releases work](docs/release-and-installation.md).

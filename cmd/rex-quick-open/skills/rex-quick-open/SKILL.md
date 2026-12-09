@@ -5,7 +5,7 @@ description: Find and preview files in local or remote Git worktrees in read-onl
 
 # Quick Open File in Rex
 
-Use explicit Rex session and origin pane IDs if the origin is ambiguous.
+If the origin is unclear, specify the Rex session and pane IDs.
 
 ```sh
 rex-quick-open open --session SESSION --block BLOCK
@@ -44,9 +44,9 @@ Reuse an existing suitable binary if both `quick_open_file` and
 install, register, or upgrade on that host. If only registration is missing,
 run the existing binary's `register` command. Verify the requested release tag
 (for example, `gh release view v0.1.0 --repo jeremyhiggs/rex-quick-open`).
-Do not substitute an unreleased build without authorization.
+If the build has no release yet, ask first.
 
-### Preferred: mise
+### Install with mise
 
 Run on the checkout host:
 
@@ -60,16 +60,16 @@ host needs repository read access. Do not forward a client's token into a Rex
 terminal or its environment. If diagnostics are necessary, add
 `--keep-open --json` to the install command and capture the returned block.
 
-### Fallback: verified binary
+### Install a verified binary
 
-If the host cannot use mise or access releases, determine its OS and architecture.
+If the host cannot use mise or access releases, check its OS and CPU type.
 Use `uname -sm` on macOS/Linux or PowerShell
 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` on Windows.
 
-Select `rex-quick-open-{darwin,linux,windows}-{amd64,arm64}` (add `.exe` for
-Windows). Apple Silicon uses `arm64`; Intel uses `amd64`.
+Select `rex-quick-open-{darwin,linux,windows}-{amd64,arm64}`. Add `.exe` for
+Windows. Apple Silicon uses `arm64`. Intel uses `amd64`.
 
-Example for Linux AMD64, with an existing local temporary download directory:
+For Linux AMD64, create a local download directory first. Then run:
 
 ```sh
 gh release download v0.1.0 --repo jeremyhiggs/rex-quick-open --pattern rex-quick-open-linux-amd64 --pattern SHA256SUMS --dir DOWNLOAD_DIR
@@ -81,13 +81,13 @@ rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- REMOTE_BIN_
 
 If `gh release verify-asset` is unavailable, verify the binary against its
 exact `SHA256SUMS` entry using `sha256sum`, `shasum -a 256`, or
-`Get-FileHash -Algorithm SHA256`. Stop if verification fails.
+`Get-FileHash -Algorithm SHA256`. If the checksums do not match, stop.
 
 Resolve the target home directory first. Replace `REMOTE_BIN_DIR` with a stable
 absolute per-user executable directory, such as its `.local/bin` subdirectory.
 Create it if necessary. Overwrite an existing binary only for an authorized
 upgrade. On Windows, use `/C:/...` in the copy destination, keep `.exe`, and
-omit `chmod`. Do not remove the registered binary when cleaning temporary files.
+omit `chmod`. Keep the registered binary when you remove temporary files.
 
 ### Verify and open
 

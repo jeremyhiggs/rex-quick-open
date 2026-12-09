@@ -83,14 +83,13 @@ func paths(data []byte) []string {
 	return strings.Split(string(bytes.TrimSuffix(data, []byte{0})), "\x00")
 }
 
-// A contiguous match outranks a scattered subsequence; basename matches are
-// considered in a separate tier above matches anywhere in the full path.
+// Rank a match with no gaps above one with gaps. Search ranks file names
+// above matches in the full path.
 func fuzzy(value string, query []rune) (int, bool) {
 	if len(query) == 0 {
 		return 0, true
 	}
-	// Prefer a complete contiguous match, even if it starts after an earlier
-	// occurrence of the first query character.
+	// Prefer a match with no gaps, even if the first letter occurs sooner.
 	lower := strings.ToLower(value)
 	if start := strings.Index(lower, string(query)); start >= 0 {
 		return len(query)*1000 - (len(query)-1)*4 - utf8.RuneCountInString(lower[:start]), true

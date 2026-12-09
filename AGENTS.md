@@ -23,8 +23,11 @@ Format and lint each language with its pinned tools in `mise.toml`:
 
 Run `mise run lint:smells` to find complex Go code, repeated code, and wordy
 prose. Oxlint checks JavaScript complexity in `mise run lint`.
-Vale uses the pinned Voices and Direct styles with write-good. Review reading
-ease warnings; keep the technical terms when they are needed for accuracy.
+Vale checks docs and source comments with Voices, Direct and write-good.
+Keep technical terms when they help explain the code. The adverb rule is off
+because it flags terms such as read-only even when they matter.
+Vale checks comments in Go, Lua, JavaScript, YAML and TOML. It skips shell
+scripts because it does not separate comments from code in those files.
 
 See [release and installation approach](docs/release-and-installation.md) for the
 release gates and shared publishing pattern.

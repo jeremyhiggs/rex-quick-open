@@ -62,7 +62,7 @@ func TestRegisterPreservesConfig(t *testing.T) {
 	if err != nil || string(before) != string(after) {
 		t.Fatal("config changed after validation failure")
 	}
-	// An editor save between reading and validation must not be lost.
+	// Keep any edit that the user saves while we check the new config.
 	if err := os.WriteFile(rex, []byte("#!/bin/sh\nprintf 'editor save\\n' > \"$REX_TEST_CONFIG\"\n"), 0755); err != nil {
 		t.Fatal(err)
 	}

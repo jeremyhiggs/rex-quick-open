@@ -74,7 +74,7 @@ var registry = []viewerSpec{
 	{"timg", "timg (Video)", []string{"timg"}, func(p string, _ bool, _ []byte) []string {
 		switch strings.ToLower(filepath.Ext(p)) {
 		case ".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi", ".wmv", ".mpeg", ".mpg", ".ogv", ".3gp", ".flv", ".mts", ".m2ts", ".vob":
-			// Use the video decoder and Kitty graphics, playing exactly once.
+			// Play the video once with Kitty graphics.
 			return []string{"-V", "-pk", "--loops=1", "--", p}
 		}
 		return nil
@@ -135,8 +135,8 @@ func probeCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// Other programs named leaf exist; don't treat an unrelated executable or an
-// unverified old reader as a supported version of Leaf Reader.
+// More than one program uses the name leaf. Check that this is Leaf Reader
+// and that its version meets our requirements.
 func leafUnavailable(ctx context.Context, exe string) string {
 	help, err := probeCommand(ctx, exe, "--help").Output()
 	if err != nil || !bytes.Contains(help, []byte("leaf [open]")) || !bytes.Contains(help, []byte("--type")) {
@@ -167,8 +167,8 @@ func icatUnavailable(ctx context.Context, exe string) string {
 }
 
 func timgUnavailable(ctx context.Context, exe string) string {
-	// timg can be compiled without FFmpeg/video support. Its detailed version
-	// report prints the Video decoding component only when built with it.
+	// Some timg builds lack FFmpeg. The version output lists Video decoding
+	// when the build has video support.
 	version, err := probeCommand(ctx, exe, "--version").CombinedOutput()
 	if err != nil || !bytes.Contains(version, []byte("Video decoding ")) {
 		return "timg with video decoding required"
@@ -226,8 +226,8 @@ func viewers(root, relative string) ([]viewer, error) {
 		for _, program := range spec.programs {
 			if exe, e := exec.LookPath(program); e == nil {
 				var reason string
-				// Each capability probe has its own budget. A slow Leaf probe
-				// must not make another installed viewer appear unavailable.
+				// Give each viewer its own time limit. A slow Leaf check must
+				// not make another viewer look missing.
 				probe, done := context.WithTimeout(context.Background(), 2*time.Second)
 				switch spec.id {
 				case "leaf":
@@ -270,9 +270,8 @@ func launchViewer(root, relative, id string) error {
 		if !v.Available {
 			return fmt.Errorf("%s: %s", id, v.Reason)
 		}
-		// A pane replacement may terminate the terminal before the viewer
-		// quits normally. Catch terminal hangup/termination to clean up its
-		// private viewer config; leave interactive Ctrl-C to the viewer.
+		// Rex may close the pane before the viewer quits. Catch SIGHUP and
+		// SIGTERM to clean up the private config. Leave Ctrl-C to the viewer.
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGTERM)
 		defer stop()
 		cmd := exec.CommandContext(ctx, v.command[0], v.command[1:]...)
@@ -280,7 +279,8 @@ func launchViewer(root, relative, id string) error {
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
-		// Disallow less shell, editor, pipe, logfile and input-preprocessor features.
+		// Block less from running commands, editing files, writing logs or
+		// using input filters.
 		cmd.Env = viewerEnvironment(os.Environ())
 		if id == "leaf" {
 			config, err := leafReadOnlyConfig()
@@ -305,8 +305,8 @@ func leafReadOnlyConfig() (string, error) {
 		os.RemoveAll(dir)
 		return "", err
 	}
-	// Don't load the user's translation commands or enable agent prompts,
-	// annotation controls, dictation, or spreadsheet editing in a preview.
+	// Do not load the user's translate commands or allow agent prompts.
+	// Turn off marks, dictation, and spreadsheet edits in previews.
 	const config = `[keys.reader]
 ask = []
 translate = []

@@ -29,8 +29,8 @@ func register(args []string) error {
 	if f.NArg() != 0 {
 		return errors.New("unexpected arguments")
 	}
-	// Explicit alternate configs are used for isolated installs. Never reload
-	// the live server when the user hasn't selected its normal configuration.
+	// Use a separate config for test installs. Do not reload the live server
+	// unless the user chose its normal config.
 	reload := *config == "" && os.Getenv("REX_CONFIG") == ""
 	if *config == "" {
 		if p := os.Getenv("REX_CONFIG"); p != "" {
@@ -105,7 +105,7 @@ func register(args []string) error {
 		content = content[:a] + content[b:]
 	}
 	loader := fmt.Sprintf("\n%s\ndo\nlocal setup = (function()\n%s\nend)()\nsetup({helper = %s, rex = %s, path = %s, config_file = %s})\nend\n%s\n", start, plugin, luaString(exe), luaString(rexPath), luaString(bin+string(os.PathListSeparator)+os.Getenv("PATH")), luaString(path), end)
-	// Validate a candidate beside the real config before replacing anything.
+	// Write a test config next to the real one. Check it before the swap.
 	candidate, err := os.CreateTemp(filepath.Dir(path), ".quick-open-*.lua")
 	if err != nil {
 		return err
@@ -146,9 +146,8 @@ func register(args []string) error {
 		if err != nil {
 			return fmt.Errorf("registered, but Rex reload failed: %s. Run rex config reload on this host", strings.TrimSpace(string(out)))
 		}
-		// The server can use a custom config not visible in this process's
-		// environment. Do not claim registration succeeded in that server
-		// until its loaded action identifies this config and executable.
+		// The server may use a config this process cannot see. Check that the
+		// loaded action points to the config and binary we just set up.
 		result, err := exec.Command(rexPath, "--autostart=false", "api", "call", "client.action", `{"action":"quick_open_backend","args":{"operation":"registration"}}`).Output()
 		var loaded struct {
 			Result struct {

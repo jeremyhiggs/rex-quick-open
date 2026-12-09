@@ -128,7 +128,7 @@ rex-quick-open skill
 Specify the session and block IDs if the origin is ambiguous. Use `--query`
 to start with a search. Omit `--viewer` to choose a viewer interactively.
 The `skill` command prints [embedded agent instructions](cmd/rex-quick-open/skills/rex-quick-open/SKILL.md).
-There is no separate skill to install. Run `rex-quick-open --help` for all options.
+You do not need to install the skill. Run `rex-quick-open --help` for all options.
 
 ### Troubleshooting
 

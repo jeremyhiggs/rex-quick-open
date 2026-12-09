@@ -1,4 +1,4 @@
-// Capture the real Rex UI against a disposable server and synthetic worktree.
+// Capture the real Rex UI with a test server and worktree.
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -285,8 +285,8 @@ try {
       ),
     "disposable Rex client",
   );
-  // A fresh app identity can initially select its onboarding session. Explicitly
-  // select the synthetic checkout before opening or capturing any palette.
+  // A fresh app can start in its welcome session. Pick the test checkout
+  // before you open or capture the palette.
   await rexctl(
     "-C",
     client.client_id,
@@ -315,8 +315,8 @@ try {
     "Rex terminal window",
   );
   const target = (w) => ["--pid", pid, "--window-id", String(w.window_id)];
-  // Activate only the process registered on the isolated server. The palette
-  // cannot be shown by an inactive Rex app on some macOS window spaces.
+  // Focus the app on the test server, not the user's Rex app. Some Mac
+  // spaces need Rex to have focus for the palette to show.
   await peek("app", "focus", "--pid", pid, "--foreground");
   await waitFor(
     async () =>
@@ -418,8 +418,8 @@ try {
   await stop(desktop);
   await stop(server);
 
-  // Build a short animation from the verified native windows, not the desktop.
-  // Normalize changing window sizes before concatenating to one fixed canvas.
+  // Make a short animation from the Rex windows, not the desktop.
+  // Fit each frame to the same size before joining them.
   let width = 0,
     height = 0;
   for (const { path } of frames) {

@@ -1,4 +1,4 @@
--- Exercise the same native picker action with a deterministic Rex API fixture.
+-- Test the native picker action with a fake Rex API.
 local actions, prompts, launched = {}, {}, {}
 local root = "/worktree"
 local files = "other.md\0src/main.go\0"
@@ -251,9 +251,8 @@ assert(actions.quick_open_file(ctx, {}) == nil)
 local back = children[#children]
 assert(back[5] == "-C" and back[6] == ctx.client_id and back[9]:find("client.palette.toggle", 1, true))
 assert(#launched == 5, "Back to palette must not launch a preview")
--- An ordinary directory is an expected condition, not an empty file list or
--- a Git execution failure. Palette callers can return or cancel; CLI callers
--- receive an actionable error without a prompt.
+-- A folder outside Git is not an empty worktree or a Git error. Palette users
+-- can go back or quit. The CLI returns an error with no prompt.
 no_worktree = true
 ctx.origin = "palette"
 file_pickers = {}
@@ -270,8 +269,8 @@ ctx.origin = "cli"
 local ok, err = pcall(actions.quick_open_file, ctx, { path = "src/main.go", viewer = "bat" })
 assert(not ok and err:find("Not a Git worktree", 1, true))
 assert(#file_pickers == 2 and #launched == 5 and remote_calls == 2)
--- An explicit remote viewer needs only prepare and launch RPCs. Launch itself
--- still checks availability before creating or replacing a preview.
+-- A named remote viewer needs prepare and launch RPCs. Launch checks
+-- that the viewer works on the host before it opens or reuses the pane.
 no_worktree = false
 closed[reopened.block_id] = true
 local checks = viewer_checks
@@ -288,8 +287,8 @@ prompts = { "back" }
 assert(actions.quick_open_file(ctx, {}) == nil)
 assert(children[#children][4] == "unix:///local/rex.sock", "remote Back must reopen the local client palette")
 
--- Cold preparation publishes tracked files first, and a full query waits for
--- untracked inventory rather than returning a misleading partial answer.
+-- Show tracked files first on a cold start. A full search waits for the rest
+-- of the files so it does not miss matches.
 no_worktree = false
 large_repo = false
 assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })

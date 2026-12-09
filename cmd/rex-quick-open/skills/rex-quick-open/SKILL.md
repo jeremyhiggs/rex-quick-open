@@ -19,8 +19,8 @@ worktree-relative path. Omit `--viewer` for interactive selection, or specify
 Pass paths as individual arguments. Do not type shell commands into the
 originating terminal. Quick Open opens a read-only preview to its right and
 reuses that position on later opens. If the pane is not in a Git worktree,
-change to one before retrying. On iOS, Remote Control is required to switch to
-the preview automatically.
+change to one before retrying. On iOS, turn on Remote Control for Quick Open
+to switch to the preview.
 
 Use Leaf Reader 0.21.0 or newer for Markdown, documents, PDFs, images, SQLite,
 supported 3D models, and text. CSV, TSV, and Excalidraw open as read-only text.
@@ -39,7 +39,7 @@ rex --autostart=false -S HOST block ls -s SESSION --json
 rex --autostart=false -S HOST actions --json
 ```
 
-If both `quick_open_file` and `quick_open_backend` are registered, reuse a
+If Rex lists both `quick_open_file` and `quick_open_backend`, reuse a
 binary that meets the request. If not, ask before you install, register, or
 upgrade on that host. If you only need to register it, run `register` on the
 installed binary. Verify the release tag the user wants (for example,

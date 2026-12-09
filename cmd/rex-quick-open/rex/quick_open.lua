@@ -67,8 +67,8 @@ return function(config)
 		generation = generation + 1
 		local marker = { started = os.time(), revision = generation }
 		refreshing[root] = marker
-		-- A single combined ls-files invocation fits the backend action's
-		-- lifetime even when discovery needs the full helper timeout.
+		-- Run ls-files once for both kinds of files. This gives Git the full
+		-- helper timeout without running past the backend's time limit.
 		local ok, files = pcall(scan, root, "all", deadline)
 		if refreshing[root] == marker then
 			refreshing[root] = nil
@@ -189,7 +189,7 @@ return function(config)
 					end
 					other = other_ok and discovered or nil
 				end
-				-- Another open may have completed discovery while this one waited.
+				-- Another picker may have filled the cache while this one waited.
 				if not cache[root] then
 					snapshot(root, tracked, other)
 				end
@@ -211,7 +211,7 @@ return function(config)
 		elseif args.operation == "viewers" then
 			return decode({ "viewers", root, args.path }, nil, deadline)
 		elseif args.operation == "launch" then
-			-- Validate again on the host before changing the pane layout.
+			-- Check the viewer on the host before changing the pane layout.
 			local choices = decode({ "viewers", root, args.path }, nil, deadline)
 			local available = false
 			for _, item in ipairs(choices) do

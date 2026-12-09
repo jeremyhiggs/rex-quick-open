@@ -23,7 +23,7 @@ func BenchmarkSearch100K(b *testing.B) {
 func BenchmarkDiscovery(b *testing.B) {
 	root := b.TempDir()
 	git(b, root, "init", "-q")
-	// Populate a representative tracked index without writing 100k disk files.
+	// Fill the Git index with 100k paths. Do not write files to disk.
 	hash, err := gitOutput(context.Background(), root, "hash-object", "-w", "--stdin")
 	if err != nil {
 		b.Fatal(err)
@@ -39,7 +39,7 @@ func BenchmarkDiscovery(b *testing.B) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		b.Fatalf("index: %v %s", err, out)
 	}
-	// Real untracked tree; index entries are created with git update-index.
+	// Write real files for the untracked tree. The index uses git update-index.
 	for i := 0; i < 10000; i++ {
 		put(b, root, fmt.Sprintf("untracked/%03d/file-%05d.txt", i/100, i))
 	}

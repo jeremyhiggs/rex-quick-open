@@ -47,9 +47,8 @@ func lsofCWD(out []byte) string {
 	return ""
 }
 
-// lsof escapes names even in NUL-delimited output. Caret notation is
-// ambiguous (for example, ^A can be literal or a control byte), so fail
-// rather than risk searching a different worktree.
+// lsof escapes names even with NUL separators. ^A can mean those two
+// characters or a control byte. Fail rather than search the wrong worktree.
 func decodeLsofPath(path string) string {
 	var decoded strings.Builder
 	for len(path) > 0 {

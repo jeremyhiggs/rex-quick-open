@@ -106,7 +106,7 @@ run = [
   "shfmt -i 2 -ci -w scripts/*.sh",
   "taplo format mise.toml",
   "dprint fmt .vale.ini",
-  "prettier --write AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml .golangci.yml .oxlintrc.json .dprint.json",
+  "prettier --write AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml .golangci.yml .oxlintrc.json .dprint.json .vale/styles/config/views/SourceComments.yml",
 ]
 
 [tasks.lint]
@@ -125,7 +125,7 @@ run = [
   "zizmor --offline --min-severity low .github/workflows",
   "taplo lint mise.toml",
   "dprint check .vale.ini",
-  "prettier --check AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml .golangci.yml .oxlintrc.json .dprint.json",
+  "prettier --check AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml .golangci.yml .oxlintrc.json .dprint.json .vale/styles/config/views/SourceComments.yml",
   "oxlint scripts",
   "node --check scripts/capture-demo.mjs",
   "markdownlint-cli2",
@@ -139,7 +139,7 @@ run = [
   "golangci-lint run --enable gocyclo --issues-exit-code 0",
   "jscpd --format go,javascript,lua,bash --reporters console --fail-on-empty cmd scripts",
   "vale --no-global sync --if-needed",
-  "vale --no-global AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills",
+  "vale --no-global AGENTS.md README.md CHANGELOG.md docs cmd scripts .github mise.toml .golangci.yml .markdownlint-cli2.yaml .vale/styles/config/views/SourceComments.yml",
 ]
 
 [tasks.validate]

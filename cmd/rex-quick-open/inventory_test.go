@@ -184,7 +184,7 @@ func TestViewersRejectIgnoredAndPreserveSpecialPaths(t *testing.T) {
 	if _, err := viewers(root, "ignored.md"); err == nil {
 		t.Fatal("ignored path accepted")
 	}
-	git(t, root, "add", "-f", "--", "ignored.md") // tracked ignored files should remain visible
+	git(t, root, "add", "-f", "--", "ignored.md") // Keep tracked files in view, even if Git ignores them.
 	if _, err := viewers(root, "ignored.md"); err != nil {
 		t.Fatal(err)
 	}

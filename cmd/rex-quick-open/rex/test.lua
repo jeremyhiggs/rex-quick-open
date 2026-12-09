@@ -15,6 +15,9 @@ local remote_calls = 0
 local viewer_checks = 0
 local close_race, slow_scan, refresh_race = false, false, false
 local expect_newer = false
+local platform = "macos"
+local performed = {}
+local remote_control = true
 local function response(stdout)
 	return { ok = true, stdout = stdout }
 end
@@ -110,6 +113,18 @@ rex = {
 		}
 	end,
 	call = function(method, args)
+		if method == "client.inspect" then
+			assert(args.client_id == "client")
+			return { client = { info = { platform = platform } } }
+		end
+		if method == "client.perform" then
+			assert(args.client_id == "client" and args.block_id == "origin" and args.session_id == "session")
+			performed[#performed + 1] = args.action
+			if not remote_control then
+				return nil, "Turn on Remote Control in Settings"
+			end
+			return {}
+		end
 		if method == "com.superlogical.terminal.process" then
 			assert(args.block_id == "origin")
 			return { foreground = { cwd = root } }
@@ -177,6 +192,7 @@ assert(launched[1].layout.block.label == "Quick Open File — other.md")
 assert(prompt_count == 3 and #launched == 1)
 assert(options.shell == "none" and options.command[4] == "other.md")
 assert(options.exit.on_completion == true, "preview must close when the viewer exits")
+assert(launched[1].focus and #performed == 0, "CLI callers use exact server focus")
 assert(viewer_checks == 2, "interactive selection must revalidate at launch")
 local second = actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
 assert(second.block_id == "preview2" and #launched == 2)
@@ -278,4 +294,24 @@ slow_scan = true
 local initial = actions.quick_open_backend({}, { operation = "prepare", cwd = root, cross_host = true })
 assert(initial.count == 0 and children[#children][8] == "quick_open_backend")
 slow_scan = false
+
+-- iOS must navigate on the calling client from the captured origin.
+ctx.origin = "palette"
+platform = "ios"
+local ios = actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
+assert(launched[#launched].focus and performed[1] == "pane.focus.right")
+closed[ios.block_id] = true
+ctx.server = nil
+local local_ios = actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
+assert(launched[#launched].focus and performed[2] == "pane.focus.right")
+closed[local_ios.block_id] = true
+platform = "macos"
+actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
+assert(launched[#launched].focus and #performed == 2, "desktop uses exact server focus")
+closed["preview" .. next_id] = true
+platform = "ios"
+remote_control = false
+local opened, focus_error = pcall(actions.quick_open_file, ctx, { path = "src/main.go", viewer = "bat" })
+assert(not opened and focus_error:find("Preview opened", 1, true) and focus_error:find("Remote Control", 1, true))
+assert(not closed["preview" .. next_id], "permission failure must leave the preview open")
 print("Rex action tests passed")

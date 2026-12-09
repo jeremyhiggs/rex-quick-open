@@ -425,7 +425,13 @@ return function(config)
 				end
 			end
 			if viewer then
-				return request(ctx, {
+				-- iOS keeps its own visible pane when a server split gains focus.
+				local client_focus = false
+				if ctx.client_id and (ctx.origin == "palette" or ctx.origin == "key") then
+					local client = rex.call("client.inspect", { client_id = ctx.client_id })
+					client_focus = client ~= nil and client.client.info.platform == "ios"
+				end
+				local result = request(ctx, {
 					operation = "launch",
 					root = root,
 					path = path,
@@ -433,6 +439,22 @@ return function(config)
 					session_id = session,
 					block_id = origin,
 				})
+				if client_focus then
+					local focused, err = rex.call("client.perform", {
+						client_id = ctx.client_id,
+						action = "pane.focus.right",
+						session_id = session,
+						block_id = origin,
+					})
+					if not focused then
+						error(
+							"Preview opened, but Rex could not switch to it: "
+								.. (err or "Select the preview pane manually"),
+							0
+						)
+					end
+				end
+				return result
 			end
 		end
 	end

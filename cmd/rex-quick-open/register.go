@@ -59,7 +59,7 @@ func register(args []string) error {
 	bin := filepath.Dir(exe)
 	rexPath, err := exec.LookPath("rex")
 	if err != nil {
-		return fmt.Errorf("Rex CLI not found: %w", err)
+		return fmt.Errorf("cannot find Rex CLI: %w", err)
 	}
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
@@ -100,7 +100,7 @@ func register(args []string) error {
 		managed := strings.ReplaceAll(content[a:b], "\r\n", "\n")
 		if !strings.HasPrefix(managed, start+"\ndo\nlocal setup = (function()\n") ||
 			!strings.Contains(managed, "\nend)()\nsetup({helper = ") {
-			return errors.New("Quick Open configuration markers do not enclose a recognized registration")
+			return errors.New("configuration markers do not enclose a recognized Quick Open registration")
 		}
 		content = content[:a] + content[b:]
 	}
@@ -134,7 +134,7 @@ func register(args []string) error {
 		return err
 	}
 	if existed != (err == nil) || !bytes.Equal(current, original) {
-		return errors.New("Rex configuration changed during validation; retry registration")
+		return errors.New("configuration changed during validation; retry registration")
 	}
 	if err := os.Rename(candidate.Name(), path); err != nil {
 		return err
@@ -157,7 +157,7 @@ func register(args []string) error {
 			} `json:"result"`
 		}
 		if err != nil || json.Unmarshal(result, &loaded) != nil || loaded.Result.ConfigFile != path || loaded.Result.Helper != exe {
-			return errors.New("Rex did not load this Quick Open registration; register with --config PATH for the active server configuration, then reload it")
+			return errors.New("server did not load this Quick Open registration; use --config PATH for the active Rex configuration, then reload it")
 		}
 		fmt.Printf("Rex command palette reloaded: %s\n", strings.TrimSpace(string(out)))
 	} else {

@@ -5,3 +5,4 @@ globs:
   - "**/*.md"
 ignores:
   - .artifacts/**
+  - .vale/styles/**

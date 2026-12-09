@@ -9,6 +9,12 @@ taplo = "0.10.0"
 shellcheck = "0.11.0"
 shfmt = "3.14.1"
 jq = "1.8.2"
+yq = "4.54.3"
+zizmor = "1.32.0"
+golangci-lint = "2.15.0"
+vale = "3.30.0"
+jscpd = "5.4.3"
+dprint = "0.66.2"
 node = "24.22.2"
 oxlint = "1.96.0"
 "npm:prettier" = "3.8.1"
@@ -88,32 +94,51 @@ run = [
   "go test -race ./...",
   "lua cmd/rex-quick-open/rex/test.lua",
   "mise run test:release",
+  "bash scripts/test-lint-workflows.sh",
 ]
 
 [tasks.format]
 run = [
   "gofmt -w .",
+  "go mod edit -fmt",
   "stylua cmd/rex-quick-open/rex",
   "shfmt -i 2 -ci -w scripts/*.sh",
   "taplo format mise.toml",
-  "prettier --write AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml",
+  "dprint fmt .vale.ini",
+  "prettier --write AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml .golangci.yml .oxlintrc.json .dprint.json .vale/styles/Project",
 ]
 
 [tasks.lint]
 run = [
   'test -z "$(gofmt -l .)"',
+  "go mod edit -fmt -print | diff -u go.mod -",
+  "go mod tidy -diff",
   "go vet ./...",
+  "golangci-lint run --enable staticcheck,unused",
   "stylua --check cmd/rex-quick-open/rex",
   "shfmt -i 2 -ci -d scripts/*.sh",
   "shellcheck scripts/*.sh",
   "taplo format --check mise.toml",
   "actionlint",
+  "bash scripts/lint-workflows.sh",
+  "zizmor --offline --min-severity low .github/workflows",
   "taplo lint mise.toml",
-  "prettier --check AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml",
+  "dprint check .vale.ini",
+  "prettier --check AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml .golangci.yml .oxlintrc.json .dprint.json .vale/styles/Project",
   "oxlint scripts",
   "node --check scripts/capture-demo.mjs",
   "markdownlint-cli2",
-  "lua-language-server --check cmd/rex-quick-open/rex --checklevel Warning",
+  'lua-language-server --configpath "$(pwd)/.luarc.json" --check cmd/rex-quick-open/rex --checklevel Warning',
+  "mise run lint:smells",
+]
+
+[tasks."lint:smells"]
+description = "Report complexity, code duplication and prose warnings"
+run = [
+  "golangci-lint run --enable gocyclo --issues-exit-code 0",
+  "jscpd --format go,javascript,lua,bash --reporters console --fail-on-empty cmd scripts",
+  "vale --no-global sync --if-needed",
+  "vale --no-global AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills",
 ]
 
 [tasks.validate]

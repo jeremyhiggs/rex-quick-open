@@ -60,7 +60,7 @@ func worktree(ctx context.Context, cwd string) (string, error) {
 		root = strings.TrimSuffix(root, "\r")
 	}
 	if !utf8.ValidString(root) {
-		return "", fmt.Errorf("Git worktree path is not valid UTF-8")
+		return "", fmt.Errorf("worktree path is not valid UTF-8")
 	}
 	return root, nil
 }

@@ -73,8 +73,9 @@ navigation error.
 
 ![Native Rex file picker showing matching filenames and paths](docs/assets/quick-open-search.png)
 
-Typing filters the initial list of up to 1,998 files. Use **Search all files**
-to search the entire worktree or **Refresh results** to update the list.
+Typing filters the initial list of up to 1,998 files. Rex cannot replace picker
+results live. Use **Search all files** to search the entire worktree or
+**Refresh results** to update the list.
 The title shows `(refreshing)` during discovery. Quick Open omits filenames
 that are not valid UTF-8.
 
@@ -133,8 +134,8 @@ No separate skill installation is necessary. Run `rex-quick-open --help` for all
 ### Troubleshooting
 
 - **Not a Git worktree:** Change to a Git worktree and try again.
-- **Viewer unavailable:** Install the viewer on the checkout host. If it is
-  already installed, check its version and PATH. Run `rex-quick-open register`
+- **Viewer unavailable:** Install the viewer on the checkout host. For an
+  installed viewer, check its version and PATH. Run `rex-quick-open register`
   on that host to update the PATH that Quick Open uses.
 - **Missing or stale file:** Select **Refresh results**.
 - **Missing palette action:** Run `rex-quick-open register` on the Rex host.
@@ -168,6 +169,7 @@ unbenchmarked. Run `mise run bench` to reproduce the Go benchmarks.
 ## Development and releases
 
 Run `mise install`, `mise run format`, and `mise run validate`.
+See [repository instructions](AGENTS.md) for lint and maintainability checks.
 GitHub CI builds six binary variants, verifies their checksums, and runs the
 native Mac binaries. Sample binaries also passed live tests on Apple Silicon
 and Linux x86-64, including a remote preview from Mac to Linux.

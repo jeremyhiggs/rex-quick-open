@@ -18,7 +18,7 @@ worktree-relative path. Omit `--viewer` for interactive selection, or specify
 
 Pass paths as individual arguments. Do not type shell commands into the
 originating terminal. Quick Open opens a read-only preview to its right and
-reuses that position on subsequent opens. If the pane is not in a Git worktree,
+reuses that position on later opens. If the pane is not in a Git worktree,
 change to one before retrying. On iOS, Remote Control is required to switch to
 the preview automatically.
 
@@ -40,7 +40,7 @@ rex --autostart=false -S HOST actions --json
 ```
 
 Reuse an existing suitable binary if both `quick_open_file` and
-`quick_open_backend` are registered. Otherwise, obtain authorization to
+`quick_open_backend` are registered. Otherwise, ask for authorization to
 install, register, or upgrade on that host. If only registration is missing,
 run the existing binary's `register` command. Verify the requested release tag
 (for example, `gh release view v0.1.0 --repo jeremyhiggs/rex-quick-open`).
@@ -86,7 +86,7 @@ exact `SHA256SUMS` entry using `sha256sum`, `shasum -a 256`, or
 Resolve the target home directory first. Replace `REMOTE_BIN_DIR` with a stable
 absolute per-user executable directory, such as its `.local/bin` subdirectory.
 Create it if necessary. Overwrite an existing binary only for an authorized
-upgrade. On Windows, use `/C:/...` in the copy destination, retain `.exe`, and
+upgrade. On Windows, use `/C:/...` in the copy destination, keep `.exe`, and
 omit `chmod`. Do not remove the registered binary when cleaning temporary files.
 
 ### Verify and open

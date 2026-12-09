@@ -1,0 +1,6 @@
+extends: occurrence
+message: "%d words in this sentence. Consider splitting it."
+level: warning
+scope: sentence
+max: 25
+token: '\b\w+\b'

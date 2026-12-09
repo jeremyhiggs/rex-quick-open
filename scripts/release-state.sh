@@ -7,10 +7,6 @@ set -euo pipefail
   exit 1
 }
 
-verify_tag() {
-  test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)" = "$GITHUB_SHA"
-}
-
 prepare() {
   : "${GITHUB_OUTPUT:?}" "${GITHUB_EVENT_NAME:?}" "${GITHUB_REF:?}"
   [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]] || {
@@ -18,11 +14,10 @@ prepare() {
     exit 1
   }
   (cd dist && shasum -a 256 --check --strict SHA256SUMS)
-  if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" >/dev/null; then
-    gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
-      -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA"
-  fi
-  verify_tag
+  test "$(git rev-parse --verify --end-of-options "$GITHUB_SHA^{commit}")" = "$GITHUB_SHA"
+  # Git rejects a non-forced update to an existing tag.
+  git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+    push --no-follow-tags origin "$GITHUB_SHA:refs/tags/$RELEASE_TAG"
   if state=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" \
     --jq 'if .draft then "draft" elif .immutable then "immutable" else "published" end' 2>&1); then
     if [[ "$state" == immutable ]]; then
@@ -40,8 +35,8 @@ prepare() {
 case "${1:-}" in
   prepare) prepare ;;
   verify)
-    verify_tag
-    test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isImmutable --jq '.isImmutable and (.isDraft | not)')" = true
+    test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)" = "$GITHUB_SHA"
+    gh release verify "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"
     ;;
   *)
     echo 'Usage: release-state.sh prepare|verify' >&2

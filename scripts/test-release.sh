@@ -21,7 +21,7 @@ json_versioned=$(commit_tree "$(printf '100644 blob %s\tpackage.json\n' "$blob" 
 run_plan() {
   printf '%s\n' "$3" >"$2"
   : >output
-  BEFORE_SHA="$1" VERSION_FILE="$2" GITHUB_OUTPUT="$tmp/output" bash "$root/scripts/release-plan.sh" detect
+  BEFORE_SHA="$1" VERSION_FILE="$2" GITHUB_OUTPUT="$tmp/output" bash "$root/scripts/release-plan.sh"
 }
 
 check_plan() {
@@ -41,23 +41,47 @@ check_plan "$versioned" version.txt 0.1.0 ''
 check_plan "$versioned" version.txt 0.0.9 ''
 check_plan "$versioned" version.txt 0.10.0 $'version=0.10.0\ntag=v0.10.0'
 check_plan "$json_versioned" package.json '{"version":"0.2.0"}' $'version=0.2.0\ntag=v0.2.0'
+check_plan "$json_versioned" package.json '{"version":"0.1.0","dependencies":{"example":"1.0.0"}}' ''
 check_plan "$(printf '%064d' 0)" version.txt 0.1.0 ''
 check_plan "$(printf '%040d' 0)" version.txt 0.1.0 ''
 expect_failure run_plan "$versioned" version.txt 0.2.0-rc.1
 expect_failure run_plan "${versioned:0:12}" version.txt 0.2.0
-expect_failure env RELEASE_NOTES=$' \n\t' bash "$root/scripts/release-plan.sh" notes
-RELEASE_NOTES='Release notes' bash "$root/scripts/release-plan.sh" notes
+expect_failure env RELEASE_NOTES=$' \n\t' mise --cd "$root" run release:check-notes
+RELEASE_NOTES='Release notes' mise --cd "$root" run release:check-notes
 
-# Exercise the publication guards against a fake GitHub CLI. No credentials or
-# network access are needed, and no real tags or releases are created.
+# Check the manifest covers all six nonempty binaries, not just those present.
+mkdir assets
+expect_failure bash "$root/scripts/release-assets.sh" write assets
+for platform in darwin linux windows; do
+  for arch in amd64 arm64; do
+    name="rex-quick-open-$platform-$arch"
+    if [[ "$platform" == windows ]]; then name+=.exe; fi
+    printf '%s' "$name" >"assets/$name"
+  done
+done
+bash "$root/scripts/release-assets.sh" write assets
+bash "$root/scripts/release-assets.sh" check assets
+test "$(wc -l <assets/SHA256SUMS)" -eq 6
+(cd assets && shasum -a 256 --check --strict SHA256SUMS)
+cp assets/SHA256SUMS complete-manifest
+head -n 5 complete-manifest >assets/SHA256SUMS
+expect_failure bash "$root/scripts/release-assets.sh" check assets
+cp complete-manifest assets/SHA256SUMS
+printf tampered >assets/rex-quick-open-darwin-amd64
+expect_failure bash "$root/scripts/release-assets.sh" check assets
+: >assets/rex-quick-open-darwin-amd64
+expect_failure bash "$root/scripts/release-assets.sh" write assets
+expect_failure bash "$root/scripts/release-assets.sh" check assets
+
+# Exercise Git's tag protection against a disposable local remote, and the
+# release-state guards against a fake GitHub CLI. No network is needed.
+git init -q --bare --object-format=sha256 "$tmp/remote.git"
+git remote add origin "$tmp/remote.git"
 mkdir bin dist
 cat >bin/gh <<'EOF'
 #!/bin/sh
 case "$*" in
-  *"/git/ref/tags/"*) [ "$SCENARIO" != new ] ;;
-  *"--method POST"*) ;;
-  *"/commits/"*)
-    if [ "$SCENARIO" = wrong-tag ]; then echo wrong; else echo "$GITHUB_SHA"; fi ;;
+  *"/commits/"*) git --git-dir="$FIXTURE_REMOTE" rev-parse "refs/tags/$RELEASE_TAG^{commit}" ;;
   *"/releases/tags/"*)
     case "$SCENARIO" in
       new) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
@@ -65,15 +89,15 @@ case "$*" in
       mutable) echo published ;;
       forbidden) echo 'gh: Forbidden (HTTP 403)' >&2; exit 1 ;;
     esac ;;
-  'release view'*)
-    if [ "$SCENARIO" = immutable ]; then echo true; else echo false; fi ;;
+  'release verify'*)
+    [ "$SCENARIO" = immutable ] ;;
   *) exit 2 ;;
 esac
 EOF
 chmod +x bin/gh
 printf fixture >dist/binary
 (cd dist && shasum -a 256 binary >SHA256SUMS)
-export PATH="$tmp/bin:$PATH" GITHUB_REPOSITORY=fixture/repo GITHUB_SHA="$versioned" RELEASE_TAG=v0.1.0 GITHUB_OUTPUT="$tmp/output"
+export PATH="$tmp/bin:$PATH" FIXTURE_REMOTE="$tmp/remote.git" GITHUB_REPOSITORY=fixture/repo GITHUB_SHA="$versioned" RELEASE_TAG=v0.1.0 GITHUB_OUTPUT="$tmp/output"
 
 run_prepare() {
   : >output
@@ -86,13 +110,16 @@ for scenario in new draft; do
 done
 run_prepare immutable
 test ! -s output
-for scenario in wrong-tag mutable forbidden; do
+for scenario in mutable forbidden; do
   expect_failure run_prepare "$scenario"
   test ! -s output
 done
 SCENARIO=immutable bash "$root/scripts/release-state.sh" verify
 expect_failure env SCENARIO=draft bash "$root/scripts/release-state.sh" verify
+expect_failure env SCENARIO=immutable GITHUB_SHA="$empty" bash "$root/scripts/release-state.sh" verify
 : >output
+expect_failure env SCENARIO=new GITHUB_SHA="$empty" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main bash "$root/scripts/release-state.sh" prepare
+test "$(git --git-dir="$FIXTURE_REMOTE" rev-parse refs/tags/v0.1.0)" = "$versioned"
 expect_failure env SCENARIO=new GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/heads/main bash "$root/scripts/release-state.sh" prepare
 expect_failure env SCENARIO=new GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/feature bash "$root/scripts/release-state.sh" prepare
 expect_failure env SCENARIO=new GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main RELEASE_TAG=invalid bash "$root/scripts/release-state.sh" prepare

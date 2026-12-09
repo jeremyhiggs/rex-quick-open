@@ -2,7 +2,7 @@
 set -euo pipefail
 
 : "${PLATFORM:?}" "${ARCH:?}" "${VERSION_FILE:?}"
-(cd dist && shasum -a 256 --check --strict SHA256SUMS)
+bash "$(dirname "$0")/release-assets.sh" check dist
 asset="dist/rex-quick-open-$PLATFORM-$ARCH"
 chmod +x "$asset"
 if [[ "$PLATFORM" == darwin && "$ARCH" == arm64 ]]; then

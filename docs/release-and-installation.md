@@ -12,19 +12,37 @@ Installed binaries need no separate language runtime.
 
 1. Update the embedded [version file](../cmd/rex-quick-open/version.txt) manually.
    Use a stable semantic version.
-2. Add a nonempty `## X.Y.Z` section to [CHANGELOG.md](../CHANGELOG.md).
+2. Add a nonempty `## [X.Y.Z] - YYYY-MM-DD` section to
+   [CHANGELOG.md](../CHANGELOG.md) using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+   Set the release date and use the standard change categories.
 3. Merge both changes through a PR into `main`.
 
 CI compares the current and previous version with Git and version sort.
 An increase or first version on an existing empty baseline triggers a release.
 An unchanged version, decrease, or initial branch creation does not.
-[Changelog Reader](https://github.com/mindsers/changelog-reader-action) reads the
-matching Markdown section. CI fails for missing or empty notes.
+[Changelog Reader](https://github.com/mindsers/changelog-reader-action) validates
+the changelog and reads the matching section when the version increases.
+CI fails for missing or empty notes for a release. Other PRs need neither a
+version bump nor a changelog entry.
 
-Use the same actions and `scripts/release-plan.sh` for TypeScript projects.
-Set `VERSION_FILE` to `package.json` in the Mise task. The script reads its
-`version` field instead of plain text. Keep the same `## X.Y.Z` headings.
-CI does not update the version or changelog.
+### Shared release policy
+
+Reuse the same pinned actions and two policy scripts across projects:
+
+- [release-plan.sh](../scripts/release-plan.sh) uses Git and version sort to
+  compare the version at the event's base commit with the current value. Detection
+  must handle multi-commit pushes, not just `HEAD~1` or the last published tag.
+  Set `VERSION_FILE` to `package.json` for TypeScript projects and install jq
+  in the package job. CI reads its `version` field or a plain text version file.
+  It never updates the version or changelog.
+- [release-state.sh](../scripts/release-state.sh) uses native Git and GitHub CLI.
+  It accepts a new tag or an identical lightweight tag, rejects a conflicting
+  tag, and leaves published immutable releases unchanged. It can resume a draft
+  but rejects a published mutable release.
+
+Use Changelog Reader with `validation_level: error`. Keep the one-line
+`release:check-notes` task because the reader accepts an empty entry.
+Each project owns its build matrix, artifact names and native smoke tests.
 
 ### GitHub Actions
 
@@ -33,22 +51,26 @@ The [CI workflow](../.github/workflows/ci.yml) follows this sequence:
 1. Check formatting and lint, then run tests and builds.
    Pin tools in [mise.toml](../mise.toml) and actions to commit SHAs.
 2. Package the tested commit on a fresh GitHub-hosted runner with read-only
-   repository permissions. Do not restore a mise cache.
+   repository permissions. Install only the build tools. Do not restore a mise cache.
 3. Build standalone AMD64 and ARM64 binaries for macOS, Linux, and Windows
-   with CGO disabled. Generate [SHA256SUMS](../cmd/release-assets/) and verify
+   with CGO disabled. Generate [SHA256SUMS](../scripts/release-assets.sh) and verify
    the embedded version and checksums.
-4. Upload the binaries as an artifact. Execute the exact macOS binaries on
+4. Upload the binaries as an artifact. Reuse the exact manifest check before
+   each native smoke test. Execute the macOS binaries on
    Intel and Apple Silicon runners. Verify the Apple Silicon ad-hoc signature.
-5. In a separate job with release-write permissions, download that artifact by ID
-   and verify its checksums. Create the `vX.Y.Z` tag if necessary and verify that it
-   points to the tested commit.
+5. In a separate job with contents-write and attestation-read permissions, install only the pinned
+   GitHub CLI. Download that artifact by ID
+   and verify its checksums. Push the lightweight `vX.Y.Z` tag for the tested
+   commit without forcing. Git rejects an existing tag with a different target.
    Use [GH Release](https://github.com/softprops/action-gh-release) to upload the
    verified assets to a draft and publish it with the changelog notes.
 
 GitHub is the sole publisher of official binaries. Local cross-builds are
 preflight checks, not release artifacts. Enable
 [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
-before publishing the first release. CI checks that the published release is immutable.
+before publishing the first release. CI checks the exact tag and uses
+[`gh release verify`](https://cli.github.com/manual/gh_release_verify) to check
+the signed release attestation.
 
 If publication fails, rerun the original version-bump workflow. It can resume a
 draft release and checks that the tag points to the intended commit.
@@ -57,7 +79,9 @@ If you merge new code after a failed release, increase the version again.
 Use `mise run test:release` to test release detection and safety checks without
 publishing. CI calls the named `release:*` tasks from [mise.toml](../mise.toml).
 Only `release:prepare` can create a tag, and only during a push to `main`.
-The `test:release-binary` task verifies a native artifact using `PLATFORM` and `ARCH`.
+The `test:release-binary` task uses the same complete manifest check as
+`test:package`, then executes the binary for `PLATFORM` and `ARCH`.
+See [repository instructions](../AGENTS.md) for code and prose linting.
 
 Source builds remain available. Mac binaries are not Developer ID-signed or
 notarized. Native execution checks do not guarantee Gatekeeper acceptance.
@@ -88,7 +112,7 @@ Do not add custom shell installers or Homebrew taps.
 The separate [register command](../cmd/rex-quick-open/register.go) must:
 
 - Reference the existing absolute executable path without copying it.
-- Validate the proposed configuration before replacing it.
+- Check the proposed configuration before replacing it.
 - Preserve unrelated configuration. Replace only the tool's marked section.
 - Reload the configuration without restarting the application, where supported.
 - Work when repeated.

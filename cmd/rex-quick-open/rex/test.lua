@@ -18,6 +18,8 @@ local expect_newer = false
 local platform = "macos"
 local performed = {}
 local remote_control = true
+local foreground = { cwd = root }
+local login_roots = 0
 local function response(stdout)
 	return { ok = true, stdout = stdout }
 end
@@ -33,6 +35,10 @@ rex = {
 				return response({ endpoint = "unix:///local/rex.sock" })
 			end
 			if operation == "root" then
+				if foreground.path == "/usr/bin/login" then
+					assert(argv[3] == "--login-pid" and argv[4] == "123")
+					login_roots = login_roots + 1
+				end
 				return response(no_worktree and { not_worktree = true } or { root = root })
 			end
 			assert(not no_worktree, "must not search or scan outside a checkout")
@@ -127,7 +133,7 @@ rex = {
 		end
 		if method == "com.superlogical.terminal.process" then
 			assert(args.block_id == "origin")
-			return { foreground = { cwd = root } }
+			return { foreground = foreground }
 		end
 		if method == "server.status" then
 			return { listeners = { { primary = true, endpoint = "unix:///sample/rex.sock" } } }
@@ -243,16 +249,16 @@ ctx.origin = "palette"
 file_pickers = {}
 prompts = { "back" }
 assert(actions.quick_open_file(ctx, {}) == nil)
-assert(file_pickers[1].title == "Not a Git checkout" and #file_pickers[1].items == 1)
+assert(file_pickers[1].title == "Not a Git worktree" and #file_pickers[1].items == 1)
 assert(file_pickers[1].items[1].id == "back")
 assert(children[#children][9]:find("client.palette.toggle", 1, true))
 ctx.server = "remote"
 prompts = { "cancel" }
 assert(actions.quick_open_file(ctx, {}) == nil and remote_calls == 1)
-assert(file_pickers[2].title == "Not a Git checkout")
+assert(file_pickers[2].title == "Not a Git worktree")
 ctx.origin = "cli"
 local ok, err = pcall(actions.quick_open_file, ctx, { path = "src/main.go", viewer = "bat" })
-assert(not ok and err:find("Not a Git checkout", 1, true))
+assert(not ok and err:find("Not a Git worktree", 1, true))
 assert(#file_pickers == 2 and #launched == 5 and remote_calls == 2)
 -- An explicit remote viewer needs only prepare and launch RPCs. Launch itself
 -- still checks availability before creating or replacing a preview.
@@ -314,4 +320,19 @@ remote_control = false
 local opened, focus_error = pcall(actions.quick_open_file, ctx, { path = "src/main.go", viewer = "bat" })
 assert(not opened and focus_error:find("Preview opened", 1, true) and focus_error:find("Remote Control", 1, true))
 assert(not closed["preview" .. next_id], "permission failure must leave the preview open")
+
+-- A macOS terminal may report its root-owned login wrapper with no cwd.
+-- Resolve the wrapper's child on the checkout host, not the client host.
+closed["preview" .. next_id] = true
+ctx.origin = "cli"
+foreground = { path = "/usr/bin/login", user_id = 0, pid = 123 }
+local login = actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
+assert(login.path == "src/main.go" and login_roots == 1)
+closed[login.block_id] = true
+ctx.server = "remote"
+local remote_login = actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
+assert(remote_login.path == "src/main.go" and login_roots == 2)
+foreground = { path = "/usr/bin/another", user_id = 0, pid = 123 }
+local unknown, cwd_error = pcall(actions.quick_open_file, ctx, { path = "src/main.go", viewer = "bat" })
+assert(not unknown and cwd_error:find("Cannot determine", 1, true) and login_roots == 2)
 print("Rex action tests passed")

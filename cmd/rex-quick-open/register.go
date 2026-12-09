@@ -81,7 +81,7 @@ func register(args []string) error {
 	for _, line := range strings.SplitAfter(content, "\n") {
 		switch strings.TrimRight(line, "\r\n") {
 		case start:
-			if a >= 0 || b >= 0 {
+			if a >= 0 {
 				return errors.New("ambiguous Quick Open configuration markers")
 			}
 			a = offset
@@ -93,8 +93,8 @@ func register(args []string) error {
 		}
 		offset += len(line)
 	}
-	if a >= 0 || b >= 0 {
-		if a < 0 || b < a {
+	if a >= 0 {
+		if b < 0 {
 			return errors.New("incomplete Quick Open configuration markers")
 		}
 		managed := strings.ReplaceAll(content[a:b], "\r\n", "\n")
@@ -127,7 +127,7 @@ func register(args []string) error {
 	cmd := exec.Command(rexPath, "config", "check", candidate.Name())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("config check failed: %s", out)
+		return fmt.Errorf("config check failed: %s", strings.TrimSpace(string(out)))
 	}
 	current, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
@@ -144,20 +144,22 @@ func register(args []string) error {
 		cmd := exec.Command(rexPath, "--autostart=false", "config", "reload")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			return fmt.Errorf("Quick Open registered, but Rex reload failed: %s; run rex config reload on this host", out)
+			return fmt.Errorf("registered, but Rex reload failed: %s. Run rex config reload on this host", strings.TrimSpace(string(out)))
 		}
 		// The server can use a custom config not visible in this process's
 		// environment. Do not claim registration succeeded in that server
 		// until its loaded action identifies this config and executable.
-		result, err := exec.Command(rexPath, "--autostart=false", "do", "quick_open_backend", "--json", "--args", `{"operation":"registration"}`).Output()
+		result, err := exec.Command(rexPath, "--autostart=false", "api", "call", "client.action", `{"action":"quick_open_backend","args":{"operation":"registration"}}`).Output()
 		var loaded struct {
-			ConfigFile string `json:"config_file"`
-			Helper     string `json:"helper"`
+			Result struct {
+				ConfigFile string `json:"config_file"`
+				Helper     string `json:"helper"`
+			} `json:"result"`
 		}
-		if err != nil || json.Unmarshal(result, &loaded) != nil || loaded.ConfigFile != path || loaded.Helper != exe {
+		if err != nil || json.Unmarshal(result, &loaded) != nil || loaded.Result.ConfigFile != path || loaded.Result.Helper != exe {
 			return errors.New("Rex did not load this Quick Open registration; register with --config PATH for the active server configuration, then reload it")
 		}
-		fmt.Printf("Rex command palette reloaded: %s", out)
+		fmt.Printf("Rex command palette reloaded: %s\n", strings.TrimSpace(string(out)))
 	} else {
 		fmt.Println("Alternate configuration installed; reload the server that uses it.")
 	}

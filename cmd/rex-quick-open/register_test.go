@@ -111,8 +111,8 @@ if [ "$1" = --autostart=false ] && [ "$2" = config ] && [ "$3" = reload ]; then
   touch "$REX_TEST_RELOAD"
   exit 0
 fi
-if [ "$1" = --autostart=false ] && [ "$2" = do ] && [ "$3" = quick_open_backend ]; then
-  printf '{"config_file":"%s","helper":"%s"}\n' "$REX_TEST_CONFIG" "$REX_TEST_EXE"
+if [ "$1" = --autostart=false ] && [ "$2" = api ] && [ "$3" = call ] && [ "$4" = client.action ] && [ "$5" = '{"action":"quick_open_backend","args":{"operation":"registration"}}' ]; then
+  printf '{"result":{"config_file":"%s","helper":"%s"},"client_actions":[]}\n' "$REX_TEST_CONFIG" "$REX_TEST_EXE"
   exit 0
 fi
 exit 1

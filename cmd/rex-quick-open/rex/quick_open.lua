@@ -150,7 +150,11 @@ return function(config)
 		if args.operation == "registration" then
 			return { config_file = config.config_file, helper = helper }
 		elseif args.operation == "prepare" then
-			local location = decode({ "root", args.cwd }, nil, deadline)
+			local location = decode(
+				args.login_pid and { "root", "--login-pid", tostring(args.login_pid) } or { "root", args.cwd },
+				nil,
+				deadline
+			)
 			if location.not_worktree then
 				return location
 			end
@@ -199,6 +203,7 @@ return function(config)
 			for _, item in ipairs(choices) do
 				if item.id == args.viewer and item.available then
 					available = true
+					break
 				end
 			end
 			if not available then
@@ -209,11 +214,8 @@ return function(config)
 			checked(rex.session.describe_block({ session_id = session, block_id = origin }))
 			local key = session .. ":" .. origin
 			local old = previews[key]
-			if old then
-				local description = rex.session.describe_block({ session_id = session, block_id = old })
-				if not description then
-					old = nil
-				end
+			if old and not rex.session.describe_block({ session_id = session, block_id = old }) then
+				old = nil
 			end
 			local options = {
 				command = { helper, "preview", root, args.path, args.viewer },
@@ -258,6 +260,7 @@ return function(config)
 			operation = "string",
 			root = "string?",
 			cwd = "string?",
+			login_pid = "integer?",
 			query = "string?",
 			limit = "integer?",
 			path = "string?",
@@ -324,22 +327,28 @@ return function(config)
 	local function open(ctx, args)
 		local origin = assert(ctx.block_id, "Quick Open requires an active terminal pane")
 		local session = assert(ctx.session_id, "Quick Open requires a Rex session")
+		local interactive = ctx.client_id and (ctx.origin == "palette" or ctx.origin == "key")
 		local process =
 			checked(rex.call(terminal .. ".process", { session_id = session, block_id = origin, args = {} }))
-		local cwd = process.foreground and process.foreground.cwd
-		if not cwd then
+		local foreground = process.foreground
+		local cwd = foreground and foreground.cwd
+		local login_pid
+		if not cwd and foreground and foreground.path == "/usr/bin/login" and foreground.user_id == 0 then
+			login_pid = foreground.pid
+		end
+		if not cwd and not login_pid then
 			error("Cannot determine the originating pane's working directory", 0)
 		end
-		local prepared = request(ctx, { operation = "prepare", cwd = cwd })
+		local prepared = request(ctx, { operation = "prepare", cwd = cwd, login_pid = login_pid })
 		if prepared.not_worktree then
-			if ctx.client_id and (ctx.origin == "palette" or ctx.origin == "key") then
+			if interactive then
 				local selected = answer(rex.ui.pick({
-					title = "Not a Git checkout",
+					title = "Not a Git worktree",
 					items = {
 						{
 							id = "back",
 							title = "Back to command palette",
-							subtitle = "Open a Git checkout and try again",
+							subtitle = "Change to a Git worktree and try again",
 						},
 					},
 				}))
@@ -348,7 +357,7 @@ return function(config)
 				end
 				return
 			end
-			error("Not a Git checkout. Open a Git checkout in the originating pane and try again.", 0)
+			error("Not a Git worktree. Change to a Git worktree in the originating pane and try again.", 0)
 		end
 		local root = prepared.root
 		local path, query = args.path, args.query
@@ -427,7 +436,7 @@ return function(config)
 			if viewer then
 				-- iOS keeps its own visible pane when a server split gains focus.
 				local client_focus = false
-				if ctx.client_id and (ctx.origin == "palette" or ctx.origin == "key") then
+				if interactive then
 					local client = rex.call("client.inspect", { client_id = ctx.client_id })
 					client_focus = client ~= nil and client.client.info.platform == "ios"
 				end

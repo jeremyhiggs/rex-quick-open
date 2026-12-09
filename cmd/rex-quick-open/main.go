@@ -40,10 +40,19 @@ func run(args []string) error {
 	defer cancel()
 	switch args[0] {
 	case "root":
-		if len(args) != 2 {
-			return errors.New("usage: root CWD")
+		var cwd string
+		if len(args) == 3 && args[1] == "--login-pid" {
+			var err error
+			cwd, err = loginCWD(ctx, args[2])
+			if err != nil {
+				return err
+			}
+		} else if len(args) == 2 {
+			cwd = args[1]
+		} else {
+			return errors.New("usage: root CWD | root --login-pid PID")
 		}
-		root, err := worktree(ctx, args[1])
+		root, err := worktree(ctx, cwd)
 		if errors.Is(err, errNotWorktree) {
 			return jsonOut(map[string]bool{"not_worktree": true})
 		}
@@ -105,7 +114,7 @@ func run(args []string) error {
 		fmt.Printf("rex-quick-open %s\n", strings.TrimSpace(version))
 		return nil
 	case "help", "--help", "-h":
-		fmt.Println("rex-quick-open [open] [--server HOST] [--session ID] [--block ID] [--query TEXT] [--path FILE --viewer ID]\nrex-quick-open register [--config PATH]\nrex-quick-open skill [show]\nrex-quick-open --version")
+		fmt.Println("rex-quick-open [open] [--server HOST] [--session ID] [--block ID] [--query TEXT] [--path FILE] [--viewer ID]\nrex-quick-open register [--config PATH]\nrex-quick-open skill [show]\nrex-quick-open --version")
 		return nil
 	default:
 		return fmt.Errorf("unknown command %q; see --help", args[0])
@@ -141,13 +150,11 @@ func invoke(args []string) error {
 	if *block != "" {
 		argv = append(argv, "-b", *block)
 	}
-	input := map[string]string{}
-	for key, value := range map[string]string{"query": *query, "path": *path, "viewer": *viewer} {
-		if value != "" {
-			input[key] = value
-		}
-	}
-	data, err := json.Marshal(input)
+	data, err := json.Marshal(struct {
+		Query  string `json:"query,omitempty"`
+		Path   string `json:"path,omitempty"`
+		Viewer string `json:"viewer,omitempty"`
+	}{*query, *path, *viewer})
 	if err != nil {
 		return err
 	}

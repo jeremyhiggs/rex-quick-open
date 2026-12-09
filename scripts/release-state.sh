@@ -2,7 +2,10 @@
 set -euo pipefail
 
 : "${GITHUB_REPOSITORY:?}" "${GITHUB_SHA:?}" "${RELEASE_TAG:?}"
-[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+  echo '::error::Invalid release tag' >&2
+  exit 1
+}
 
 verify_tag() {
   test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)" = "$GITHUB_SHA"
@@ -10,7 +13,10 @@ verify_tag() {
 
 prepare() {
   : "${GITHUB_OUTPUT:?}" "${GITHUB_EVENT_NAME:?}" "${GITHUB_REF:?}"
-  [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]
+  [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]] || {
+    echo '::error::Release preparation requires a push to main' >&2
+    exit 1
+  }
   (cd dist && shasum -a 256 --check --strict SHA256SUMS)
   if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" >/dev/null; then
     gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \

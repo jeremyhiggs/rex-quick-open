@@ -44,7 +44,8 @@ check_plan "$json_versioned" package.json '{"version":"0.2.0"}' $'version=0.2.0\
 check_plan "$(printf '%064d' 0)" version.txt 0.1.0 ''
 check_plan "$(printf '%040d' 0)" version.txt 0.1.0 ''
 expect_failure run_plan "$versioned" version.txt 0.2.0-rc.1
-RELEASE_NOTES=$' \n\t' expect_failure bash "$root/scripts/release-plan.sh" notes
+expect_failure run_plan "${versioned:0:12}" version.txt 0.2.0
+expect_failure env RELEASE_NOTES=$' \n\t' bash "$root/scripts/release-plan.sh" notes
 RELEASE_NOTES='Release notes' bash "$root/scripts/release-plan.sh" notes
 
 # Exercise the publication guards against a fake GitHub CLI. No credentials or
@@ -90,9 +91,11 @@ for scenario in wrong-tag mutable forbidden; do
   test ! -s output
 done
 SCENARIO=immutable bash "$root/scripts/release-state.sh" verify
-SCENARIO=draft expect_failure bash "$root/scripts/release-state.sh" verify
+expect_failure env SCENARIO=draft bash "$root/scripts/release-state.sh" verify
 : >output
-SCENARIO=new GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/heads/main expect_failure bash "$root/scripts/release-state.sh" prepare
+expect_failure env SCENARIO=new GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/heads/main bash "$root/scripts/release-state.sh" prepare
+expect_failure env SCENARIO=new GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/feature bash "$root/scripts/release-state.sh" prepare
+expect_failure env SCENARIO=new GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main RELEASE_TAG=invalid bash "$root/scripts/release-state.sh" prepare
 test ! -s output
 printf tampered >dist/binary
 expect_failure run_prepare new

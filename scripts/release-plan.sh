@@ -10,7 +10,10 @@ read_version() {
 
 detect() {
   : "${BEFORE_SHA:?}" "${VERSION_FILE:?}" "${GITHUB_OUTPUT:?}"
-  [[ "$BEFORE_SHA" =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]]
+  [[ "$BEFORE_SHA" =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]] || {
+    echo '::error::Expected a full commit SHA' >&2
+    exit 1
+  }
   if [[ "$BEFORE_SHA" =~ ^0+$ ]]; then return; fi
   git cat-file -e "$BEFORE_SHA^{commit}"
   version=$(read_version <"$VERSION_FILE")

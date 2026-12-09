@@ -6,6 +6,7 @@
 
 - Native Rex Quick Open File action with Git worktree discovery, cached results, filename-first fuzzy search, and remote host routing. Includes tracked files and non-ignored untracked files.
 - Back navigation in the file and viewer pickers, with Back as the first row.
+- Switch to the preview pane on iOS when Remote Control is enabled. Report a navigation error if Rex rejects the request, without closing the preview.
 - Clear guidance when Quick Open is invoked outside a Git worktree, without opening an empty picker or preview.
 - Read-only previews using bat (or batcat), less, Leaf, jless, csvlens, Kitty icat, and timg. Preview titles show checkout-relative paths. Repeated opens reuse the preview position. Panes close when viewers exit, and missing viewers remain visible with a reason.
 - Standalone CLI, `rex-quick-open register` for Rex configuration, and embedded `rex-quick-open skill` instructions.

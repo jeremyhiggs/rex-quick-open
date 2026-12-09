@@ -86,6 +86,10 @@ for the complete procedure.
 4. Select a viewer from **Open with…** and press Enter.
 5. Quit the viewer to close the preview pane.
 
+On iOS, enable **Remote Control** in Rex Settings → General to switch to the
+preview automatically. If Remote Control is off, Quick Open still opens the
+preview and reports that it could not switch to it.
+
 ![Native Rex file picker showing matching filenames and paths](docs/assets/quick-open-search.png)
 
 Quick Open lists up to 1,998 files on opening, even in large worktrees. Use

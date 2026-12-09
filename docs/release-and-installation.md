@@ -1,138 +1,98 @@
 # Release and installation approach
 
-Use this approach for Rex Quick Open and similar standalone CLI tools. Each
-part has one owner: GitHub Actions creates releases, mise manages binary
-installation and version selection, and the application manages its own
-configuration. The executable must not need a language runtime after installation.
+For Rex Quick Open and similar standalone CLI tools:
+
+- GitHub Actions builds and publishes releases.
+- Mise installs binaries and manages versions.
+- The application registers its own integration.
+
+Installed binaries need no separate language runtime.
 
 ## Releases
 
-### Version and changelog
+1. Update the embedded [version file](../cmd/rex-quick-open/version.txt) manually.
+   Use a stable semantic version.
+2. Add a nonempty `## X.Y.Z` section to [CHANGELOG.md](../CHANGELOG.md).
+3. Merge both changes through a PR into `main`.
 
-- Keep one manually maintained version file, embedded into the executable so
-  `--version` reports the exact build version. Rex Quick Open uses
-  [`cmd/rex-quick-open/version.txt`](../cmd/rex-quick-open/version.txt).
-- Maintain a human-written [`CHANGELOG.md`](../CHANGELOG.md) with a nonempty
-  `## X.Y.Z` section for each release. Use stable semantic versions.
-- Merge the version and changelog changes through a PR into `main`. CI compares
-  the previous and current versions. A new version, including the introduction
-  of the version file on an existing empty baseline, triggers a release.
-- Do not release on branch creation, an unchanged version, or a version
-  decrease. CI fails if a version increase has no matching release notes.
-  CI does not change the version or changelog, and does not open release PRs.
+The [release planner](../cmd/release-plan/) detects version increases and first
+releases from an empty baseline. An unchanged version, a decrease, or initial
+branch creation does not trigger a release. CI fails if release notes are missing.
+It does not update the version or changelog.
 
-### Build and verify in GitHub Actions
+### GitHub Actions
 
-1. Run formatting checks, linting, tests, and builds on the supported platforms.
-   Pin development tools in [`mise.toml`](../mise.toml) and use the same
-   commands locally and in CI. Pin GitHub Actions to commit SHAs.
-2. Package from the exact tested commit on a fresh GitHub-hosted runner. The
-   packaging job has read-only repository permissions and does not restore a
-   mise cache. Local cross-builds are preflight checks, not release artifacts.
-3. Produce standalone AMD64 (x86-64) and ARM64 executables for macOS, Linux, and Windows,
-   including Intel Macs (AMD64) and Apple Silicon Macs (ARM64),
-   along with `SHA256SUMS`. Disable CGO for the Go release binaries to avoid
-   external C library dependencies; the Go runtime is embedded. Use predictable asset names such as
-   `rex-quick-open-linux-amd64` and `rex-quick-open-windows-arm64.exe`.
-4. Check the embedded version and checksums, and upload the binaries as an
-   artifact. Execute the exact macOS artifacts on native Intel and Apple Silicon
-   runners, including the Go linker's ad-hoc signature check on Apple Silicon.
-5. Only after these checks succeed, run the separate publishing job with
-   release-write permissions. Download the CI artifact by its ID, recheck the
-   checksums, create the `vX.Y.Z` tag on the tested commit, create a draft
-   release using the changelog notes, attach the assets, and publish.
+The [CI workflow](../.github/workflows/ci.yml) follows this sequence:
 
-GitHub is the sole publisher of official binaries. Enable
+1. Check formatting and lint, then run tests and builds.
+   Pin tools in [mise.toml](../mise.toml) and actions to commit SHAs.
+2. Package the tested commit on a fresh GitHub-hosted runner with read-only
+   repository permissions. Do not restore a mise cache.
+3. Build standalone AMD64 and ARM64 binaries for macOS, Linux, and Windows
+   with CGO disabled. Generate [SHA256SUMS](../cmd/release-assets/) and verify
+   the embedded version and checksums.
+4. Upload the binaries as an artifact. Execute the exact macOS binaries on
+   Intel and Apple Silicon runners. Verify the Apple Silicon ad-hoc signature.
+5. In a separate job with release-write permissions, download that artifact by ID
+   and verify its checksums. Create the `vX.Y.Z` tag on the tested commit.
+   Publish a draft release with the changelog notes and verified assets.
+
+GitHub is the sole publisher of official binaries. Local cross-builds are
+preflight checks, not release artifacts. Enable
 [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
-before the first release so the published tag and assets cannot be changed.
-CI verifies the published release is immutable. If publication fails, re-run
-the original version-bump workflow. The publishing job can resume an existing
-draft and checks that its tag still points to the intended commit.
+before publishing the first release. CI checks that the published release is immutable.
 
-GitHub also generates source archives in ZIP and tar.gz formats for each
-release tag. Source builds remain available as a fallback. The Mac binaries
-are not Developer ID-signed or Apple-notarized; a native execution check is
-not a guarantee of Gatekeeper acceptance. Do not disable Gatekeeper or strip
-quarantine attributes as part of installation.
+If publication fails, rerun the original version-bump workflow. It can resume a
+draft release and checks that the tag points to the intended commit.
 
-### Security maintenance
+Source builds remain available. Mac binaries are not Developer ID-signed or
+notarized. Native execution checks do not guarantee Gatekeeper acceptance.
+Do not disable Gatekeeper or remove quarantine attributes.
 
-- Run dependency vulnerability audits daily at **00:00 UTC**, on manual
-  request, and before publishing a release. Quick Open uses `govulncheck`.
-- Enable Dependabot alerts; do not enable automated version or security
-  update PRs. Review and apply updates manually.
-- Keep the release's checksums, tag, and provenance intact. Verify downloaded
-  artifacts before executing them.
+### Dependency security
 
-## Installation and version management
+Run the [dependency audit](../.github/workflows/dependency-audit.yml) daily at
+00:00 UTC, on request, and before publication. Quick Open uses `govulncheck`.
+Enable Dependabot alerts but not automated update PRs.
+Review and apply dependency updates manually.
 
-Prefer the standard [mise GitHub backend](https://mise.jdx.dev/dev-tools/backends/github.html)
-for binary distribution. A user selects an exact release version:
+## Installation and registration
 
-```sh
-mise use -g github:OWNER/REPOSITORY@0.1.0
-```
-
-Mise selects the platform binary, verifies the release download, installs it,
-and tracks the version in the user's global configuration. Installing the
-binary requires no custom package repository or language runtime. Private
-releases require repository read access.
-
-Avoid custom shell download installers and additional Homebrew taps. Where mise
-is unavailable, download the exact release asset, verify its checksum (or
-GitHub release attestation), and place it at a stable executable path. The
-application must not implement its own binary-copying or package-management
-command.
-
-## Application registration
-
-Separate installation from configuration. For Rex Quick Open:
+Use the [mise GitHub backend](https://mise.jdx.dev/dev-tools/backends/github.html)
+to manage a specific version. For Rex Quick Open:
 
 ```sh
 mise use -g github:jeremyhiggs/rex-quick-open@0.1.0
 mise x -- rex-quick-open register
 ```
 
-Use `mise x --` to execute the selected version even without shell activation.
-If the executable is already on the PATH, simply run `rex-quick-open register`.
+Mise installs the binary for the host and tracks the version globally.
+Private releases require repository read access. If mise is unavailable,
+download and verify the release asset before placing it at a stable executable path.
+Do not add custom shell installers or Homebrew taps.
 
-The `register` command must:
+The separate [register command](../cmd/rex-quick-open/register.go) must:
 
-- Reference the existing executable at its current absolute location. Do not
-  copy or install the binary.
-- Validate the proposed application configuration before replacing it.
-- Preserve unrelated configuration and replace only the integration's own
-  marked section. Make repeated registration idempotent.
-- Reload the configuration where supported, without restarting the application.
+- Reference the existing absolute executable path without copying it.
+- Validate the proposed configuration before replacing it.
+- Preserve unrelated configuration. Replace only the tool's marked section.
+- Reload the configuration without restarting the application, where supported.
+- Work when repeated.
 
-For an upgrade, repeat `mise use -g` with the new version and register again,
-because the integration is embedded in the executable. In Quick Open, `register`
-with `--config PATH` validates and updates an alternate config without reloading
-the live Rex server. Install and register on the host that actually runs the
-tool; when copying a binary to a remote host, verify it first and use a stable
-destination.
+For an upgrade, repeat both installation and registration commands with the new
+version. If the executable is on the PATH, run `rex-quick-open register` directly.
+Use `--config PATH` or `REX_CONFIG` to update an alternate configuration without
+reloading the live Rex server. Install and register on the host that runs the tool.
 
 ## Agent integration
 
-Embed the agent skill in the executable. Expose a read-only command that prints
-the instructions:
+Embed [agent instructions](../cmd/rex-quick-open/skills/rex-quick-open/SKILL.md)
+in the executable and expose them through a read-only command:
 
 ```sh
 rex-quick-open skill
 ```
 
-Do not install a separate user-level skill file. Keep the embedded instructions
-self-contained, including how to choose the correct host, install a tagged
-release, use the verified standalone binary fallback, and register the tool.
-
-## Reference implementation
-
-| Responsibility                                      | Source                                                                                                      |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Tool versions and development tasks                 | [`mise.toml`](../mise.toml)                                                                                 |
-| Version and changelog detection                     | [`cmd/release-plan/`](../cmd/release-plan/)                                                                 |
-| Release asset checksum generation and verification  | [`cmd/release-assets/`](../cmd/release-assets/)                                                             |
-| CI build, native smoke checks, and publication      | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)                                                   |
-| Daily dependency audit                              | [`.github/workflows/dependency-audit.yml`](../.github/workflows/dependency-audit.yml)                       |
-| Rex registration                                    | [`cmd/rex-quick-open/register.go`](../cmd/rex-quick-open/register.go)                                       |
-| Embedded skill and remote installation instructions | [`cmd/rex-quick-open/skills/rex-quick-open/SKILL.md`](../cmd/rex-quick-open/skills/rex-quick-open/SKILL.md) |
+Do not install a separate user-level skill. Include instructions for authorized
+remote setup, version-pinned installation, verified binary fallback, registration,
+and verification of the installed version and actions.

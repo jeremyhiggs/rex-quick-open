@@ -15,10 +15,16 @@ Installed binaries need no separate language runtime.
 2. Add a nonempty `## X.Y.Z` section to [CHANGELOG.md](../CHANGELOG.md).
 3. Merge both changes through a PR into `main`.
 
-The [release planner](../cmd/release-plan/) detects version increases and first
-releases from an empty baseline. An unchanged version, a decrease, or initial
-branch creation does not trigger a release. CI fails if release notes are missing.
-It does not update the version or changelog.
+CI compares the current and previous version with Git and version sort.
+An increase or first version on an existing empty baseline triggers a release.
+An unchanged version, decrease, or initial branch creation does not.
+[Changelog Reader](https://github.com/mindsers/changelog-reader-action) reads the
+matching Markdown section. CI fails for missing or empty notes.
+
+Use the same actions and `scripts/release-plan.sh` for TypeScript projects.
+Set `VERSION_FILE` to `package.json` in the Mise task. The script reads its
+`version` field instead of plain text. Keep the same `## X.Y.Z` headings.
+CI does not update the version or changelog.
 
 ### GitHub Actions
 
@@ -34,8 +40,10 @@ The [CI workflow](../.github/workflows/ci.yml) follows this sequence:
 4. Upload the binaries as an artifact. Execute the exact macOS binaries on
    Intel and Apple Silicon runners. Verify the Apple Silicon ad-hoc signature.
 5. In a separate job with release-write permissions, download that artifact by ID
-   and verify its checksums. Create the `vX.Y.Z` tag on the tested commit.
-   Publish a draft release with the changelog notes and verified assets.
+   and verify its checksums. Create the `vX.Y.Z` tag if necessary and verify that it
+   points to the tested commit.
+   Use [GH Release](https://github.com/softprops/action-gh-release) to upload the
+   verified assets to a draft and publish it with the changelog notes.
 
 GitHub is the sole publisher of official binaries. Local cross-builds are
 preflight checks, not release artifacts. Enable
@@ -44,6 +52,12 @@ before publishing the first release. CI checks that the published release is imm
 
 If publication fails, rerun the original version-bump workflow. It can resume a
 draft release and checks that the tag points to the intended commit.
+If you merge new code after a failed release, increase the version again.
+
+Use `mise run test:release` to test release detection and safety checks without
+publishing. CI calls the named `release:*` tasks from [mise.toml](../mise.toml).
+Only `release:prepare` can create a tag, and only during a push to `main`.
+The `test:release-binary` task verifies a native artifact using `PLATFORM` and `ARCH`.
 
 Source builds remain available. Mac binaries are not Developer ID-signed or
 notarized. Native execution checks do not guarantee Gatekeeper acceptance.

@@ -6,6 +6,9 @@ stylua = "2.6.0"
 lua-language-server = "3.19.2"
 actionlint = "1.7.12"
 taplo = "0.10.0"
+shellcheck = "0.11.0"
+shfmt = "3.14.1"
+jq = "1.8.2"
 node = "24.22.2"
 oxlint = "1.96.0"
 "npm:prettier" = "3.8.1"
@@ -54,15 +57,46 @@ run = [
 description = "Verify the release binaries against SHA256SUMS"
 run = "go run ./cmd/release-assets -check dist"
 
+[tasks."release:detect"]
+description = "Detect a manual version increase without publishing"
+env = { VERSION_FILE = "cmd/rex-quick-open/version.txt" }
+run = "bash scripts/release-plan.sh detect"
+
+[tasks."release:check-notes"]
+description = "Reject empty release notes"
+run = "bash scripts/release-plan.sh notes"
+
+[tasks."release:prepare"]
+description = "Verify assets and prepare the release tag (main push only)"
+run = "bash scripts/release-state.sh prepare"
+
+[tasks."release:verify"]
+description = "Verify the published immutable release and exact tag"
+run = "bash scripts/release-state.sh verify"
+
+[tasks."test:release-binary"]
+description = "Verify and execute the downloaded native release binary"
+env = { VERSION_FILE = "cmd/rex-quick-open/version.txt" }
+run = "bash scripts/release-smoke.sh"
+
+[tasks."test:release"]
+description = "Test release planning and safety checks without publishing"
+run = "bash scripts/test-release.sh"
+
 [tasks.test]
-run = ["go test -race ./...", "lua cmd/rex-quick-open/rex/test.lua"]
+run = [
+  "go test -race ./...",
+  "lua cmd/rex-quick-open/rex/test.lua",
+  "mise run test:release",
+]
 
 [tasks.format]
 run = [
   "gofmt -w .",
   "stylua cmd/rex-quick-open/rex",
+  "shfmt -i 2 -ci -w scripts/*.sh",
   "taplo format mise.toml",
-  "prettier --write README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml",
+  "prettier --write AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml",
 ]
 
 [tasks.lint]
@@ -70,10 +104,12 @@ run = [
   'test -z "$(gofmt -l .)"',
   "go vet ./...",
   "stylua --check cmd/rex-quick-open/rex",
+  "shfmt -i 2 -ci -d scripts/*.sh",
+  "shellcheck scripts/*.sh",
   "taplo format --check mise.toml",
   "actionlint",
   "taplo lint mise.toml",
-  "prettier --check README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml",
+  "prettier --check AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml",
   "oxlint scripts",
   "node --check scripts/capture-demo.mjs",
   "markdownlint-cli2",

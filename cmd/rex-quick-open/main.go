@@ -117,6 +117,9 @@ func run(args []string) error {
 		fmt.Println("rex-quick-open [open] [--server HOST] [--session ID] [--block ID] [--query TEXT] [--path FILE] [--viewer ID]\nrex-quick-open register [--config PATH]\nrex-quick-open skill [show]\nrex-quick-open --version")
 		return nil
 	default:
+		if strings.HasPrefix(args[0], "-") {
+			return invoke(args)
+		}
 		return fmt.Errorf("unknown command %q; see --help", args[0])
 	}
 }

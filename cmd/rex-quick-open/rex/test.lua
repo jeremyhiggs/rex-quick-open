@@ -14,6 +14,7 @@ local no_worktree = false
 local remote_calls = 0
 local viewer_checks = 0
 local close_race, slow_scan, refresh_race = false, false, false
+local failed_refresh_race, fail_next_refresh = false, false
 local expect_newer = false
 local platform = "macos"
 local performed = {}
@@ -43,6 +44,15 @@ rex = {
 			end
 			assert(not no_worktree, "must not search or scan outside a checkout")
 			if operation == "scan" then
+				if argv[4] == "all" and fail_next_refresh then
+					fail_next_refresh = false
+					return { ok = false, stderr = "scan failed" }
+				end
+				if argv[4] == "all" and failed_refresh_race then
+					failed_refresh_race = false
+					fail_next_refresh = true
+					assert(not pcall(actions.quick_open_backend, {}, { operation = "refresh", root = root }))
+				end
 				if slow_scan and argv[4] == "tracked" then
 					assert(opts.timeout <= 6, "cross-host request must be bounded")
 					return { timed_out = true, ok = false }
@@ -294,11 +304,36 @@ expect_newer = true
 backend({}, { operation = "search", root = root, query = "" })
 expect_newer = false
 
+-- A newer failed scan must not discard an older successful scan, even if
+-- neither had populated a cache before starting.
+assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
+backend = actions.quick_open_backend
+failed_refresh_race = true
+assert(backend({}, { operation = "refresh", root = root }).count > 0)
+assert(not backend({}, { operation = "search", root = root, query = "" }).partial)
+
+-- A detached child may fail before it reaches the backend. Expire that
+-- marker so a completed snapshot does not stay marked as refreshing.
+local real_time, now = os.time, 100
+rawset(os, "time", function()
+	return now
+end)
+backend({}, { operation = "prepare", cwd = root })
+assert(backend({}, { operation = "search", root = root, query = "" }).partial)
+now = now + 31
+assert(not backend({}, { operation = "search", root = root, query = "" }).partial)
+local child_count = #children
+backend({}, { operation = "prepare", cwd = root })
+assert(#children == child_count + 1, "expired marker must allow another refresh")
+rawset(os, "time", real_time)
+
 -- A slow remote cold scan yields a partial snapshot and detached refresh.
 assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
 slow_scan = true
 local initial = actions.quick_open_backend({}, { operation = "prepare", cwd = root, cross_host = true })
-assert(initial.count == 0 and children[#children][8] == "quick_open_backend")
+local refresh_child = children[#children]
+assert(initial.count == 0 and refresh_child[7] == "api" and refresh_child[9] == "client.action")
+assert(refresh_child[10].action == "quick_open_backend" and refresh_child[10].args.operation == "refresh")
 slow_scan = false
 
 -- iOS must navigate on the calling client from the captured origin.

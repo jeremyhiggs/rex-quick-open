@@ -6,6 +6,7 @@ return function(config)
 	local terminal = "com.superlogical.terminal"
 	local limit = 1998
 	local cache, previews, refreshing = {}, {}, {}
+	local generation = 0
 	local timed_out = "Quick Open host request timed out"
 
 	local function checked(value, err)
@@ -54,31 +55,42 @@ return function(config)
 		return command({ "scan", root, kind }, nil, deadline)
 	end
 
-	local function snapshot(root, tracked, other)
+	local function snapshot(root, tracked, other, revision)
 		local files = tracked .. (other or "")
 		local _, count = files:gsub("%z", "")
-		local item = { files = files, count = count, complete = other ~= nil }
+		local item = { files = files, count = count, complete = other ~= nil, revision = revision or 0 }
 		cache[root] = item
 		return item
 	end
 
 	local function refresh(root, deadline)
-		local marker = { started = os.time() }
+		generation = generation + 1
+		local marker = { started = os.time(), revision = generation }
 		refreshing[root] = marker
 		-- A single combined ls-files invocation fits the backend action's
 		-- lifetime even when discovery needs the full helper timeout.
 		local ok, files = pcall(scan, root, "all", deadline)
-		-- A newer refresh owns publication if this one was superseded.
 		if refreshing[root] == marker then
 			refreshing[root] = nil
-			if ok then
-				return snapshot(root, files, "")
-			end
 		end
 		if not ok then
 			error(files, 0)
 		end
+		-- A successful scan is useful until a newer scan actually completes.
+		-- Do not discard it just because another refresh is pending or failed.
+		if not cache[root] or cache[root].revision < marker.revision then
+			return snapshot(root, files, "", marker.revision)
+		end
 		return cache[root]
+	end
+
+	local function active_refresh(root)
+		local marker = refreshing[root]
+		if marker and os.time() - marker.started >= 30 then
+			refreshing[root] = nil
+			return false
+		end
+		return marker ~= nil
 	end
 
 	local function primary_endpoint()
@@ -93,15 +105,17 @@ return function(config)
 	-- The short-lived child invokes a separate server action. It updates the
 	-- same in-memory cache even while the native picker is awaiting an answer.
 	local function start_refresh(root)
-		if refreshing[root] and os.time() - refreshing[root].started < 30 then
+		if active_refresh(root) then
 			return true
 		end
 		local endpoint = primary_endpoint()
 		if not endpoint then
 			return false
 		end
-		refreshing[root] = { started = os.time() }
-		local args = checked(rex.json.encode({ operation = "refresh", root = root }))
+		local marker = { started = os.time() }
+		refreshing[root] = marker
+		local args =
+			checked(rex.json.encode({ action = "quick_open_backend", args = { operation = "refresh", root = root } }))
 		local child = rex.exec.start({
 			rex_cli,
 			"--autostart=false",
@@ -109,9 +123,9 @@ return function(config)
 			endpoint,
 			"--timeout",
 			"30s",
-			"do",
-			"quick_open_backend",
-			"--args",
+			"api",
+			"call",
+			"client.action",
 			args,
 		}, {
 			detach = true,
@@ -119,7 +133,7 @@ return function(config)
 			stderr = false,
 			timeout = 30,
 		})
-		if not child then
+		if not child and refreshing[root] == marker then
 			refreshing[root] = nil
 		end
 		return child ~= nil
@@ -188,11 +202,11 @@ return function(config)
 		elseif args.operation == "search" then
 			local item = checked(cache[root], "Reopen Quick Open to reload this checkout")
 			local query = args.query or ""
-			if query ~= "" and (not item.complete or refreshing[root]) then
+			if query ~= "" and (not item.complete or active_refresh(root)) then
 				item = refresh_for_request(root, deadline)
 			end
 			local result = decode({ "search", query, tostring(args.limit or limit) }, item.files, deadline)
-			result.partial = not item.complete or refreshing[root] ~= nil
+			result.partial = not item.complete or active_refresh(root)
 			return result
 		elseif args.operation == "viewers" then
 			return decode({ "viewers", root, args.path }, nil, deadline)

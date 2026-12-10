@@ -28,7 +28,8 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 }
 const repository = fileURLToPath(new URL("..", import.meta.url));
 const output = join(repository, "docs", "assets");
-const recordVideo = process.argv.includes("--video");
+const finderDemo = process.argv.includes("--finder");
+const recordVideo = finderDemo || process.argv.includes("--video");
 const installed = "/Applications/Rex.app";
 const rex = join(
   installed,
@@ -85,7 +86,8 @@ if (
   );
 }
 await mkdir(lock, { mode: 0o700 });
-let root, server, desktop, recorder;
+let root, server, desktop, recorder, finderTarget;
+let restoreSidebar = false;
 let saved = false;
 try {
   root = await realpath(await mkdtemp("/private/tmp/rexqo-demo-"));
@@ -381,23 +383,107 @@ try {
   if (recordVideo) {
     // Record the screen region inside the test window. The palette has
     // its own window, so a recording of the terminal alone would miss it.
-    const { x, y, width, height } = focusedMain.bounds;
-    const region = [
+    const inset = ({ x, y, width, height }) => [
       Math.ceil(x + 8),
       Math.ceil(y + 8),
       Math.floor(width - 16),
       Math.floor(height - 16),
     ];
+    let rexRegion = inset(focusedMain.bounds);
+    let region = rexRegion;
+    let finderRegion, finderStart;
+    const finderWindows = async () =>
+      (await peek("window", "list", "--app", "com.apple.finder")).windows;
+    const fitsRecording = ({ bounds: b }) =>
+      b.x >= region[0] - 8 &&
+      b.y >= region[1] - 8 &&
+      b.x + b.width <= region[0] + region[2] + 8 &&
+      b.y + b.height <= region[1] + region[3] + 8;
+    if (finderDemo) {
+      // Prepare a new Finder window for the test folder. Hide its sidebar
+      // before recording so the capture shows only the sample files.
+      const existing = new Set((await finderWindows()).map((w) => w.window_id));
+      await execute("/usr/bin/open", ["-R", join(project, "src/config.go")]);
+      const folder = await waitFor(
+        async () =>
+          (await finderWindows()).find(
+            (w) => !existing.has(w.window_id) && w.window_title === "src",
+          ),
+        "new Finder sample window",
+      );
+      finderTarget = [
+        "--app",
+        "com.apple.finder",
+        "--window-id",
+        String(folder.window_id),
+      ];
+      const sidebar = await peek(
+        "see",
+        ...finderTarget,
+        "--tree",
+        "--no-screenshot",
+        "--fresh",
+      );
+      if (/sidebar/i.test(JSON.stringify(sidebar.ui_elements ?? sidebar))) {
+        await peek("press", "cmd+option+s", ...finderTarget, "--foreground");
+        restoreSidebar = true;
+      }
+      const hidden = await peek(
+        "see",
+        ...finderTarget,
+        "--capture-engine",
+        "modern",
+        "--retina",
+        "--ocr",
+        "--fresh",
+        "--path",
+        join(root, "finder-preflight.png"),
+      );
+      if (/sidebar/i.test(JSON.stringify(hidden.ui_elements ?? hidden)))
+        throw new Error("Finder sidebar is still visible.");
+      await peek("app", "focus", "--pid", pid, "--foreground");
+      const refocused = await waitFor(
+        async () =>
+          (await windows()).find(
+            (w) => w.window_id === main.window_id && w.is_frontmost,
+          ),
+        "focused disposable terminal",
+      );
+      rexRegion = inset(refocused.bounds);
+      const sample = (await finderWindows()).find(
+        (w) => w.window_id === folder.window_id,
+      );
+      if (!sample) throw new Error("The sample Finder window closed.");
+      finderRegion = inset(sample.bounds);
+      // A window manager can tile the two windows side by side. Record both
+      // and crop to the relevant window at the real reveal action.
+      const left = Math.min(rexRegion[0], finderRegion[0]);
+      const top = Math.min(rexRegion[1], finderRegion[1]);
+      const right = Math.max(
+        rexRegion[0] + rexRegion[2],
+        finderRegion[0] + finderRegion[2],
+      );
+      const bottom = Math.max(
+        rexRegion[1] + rexRegion[3],
+        finderRegion[1] + finderRegion[3],
+      );
+      region = [left, top, right - left, bottom - top];
+      console.log(
+        `Recording sample windows: ${JSON.stringify({ rexRegion, finderRegion, region })}`,
+      );
+    }
     const videoPicker = () =>
       waitFor(
         async () =>
           (await windows()).find(
             (window) =>
               window.window_id !== main.window_id &&
-              window.bounds.x >= region[0] &&
-              window.bounds.y >= region[1] &&
-              window.bounds.x + window.bounds.width <= region[0] + region[2] &&
-              window.bounds.y + window.bounds.height <= region[1] + region[3],
+              window.bounds.x >= rexRegion[0] &&
+              window.bounds.y >= rexRegion[1] &&
+              window.bounds.x + window.bounds.width <=
+                rexRegion[0] + rexRegion[2] &&
+              window.bounds.y + window.bounds.height <=
+                rexRegion[1] + rexRegion[3],
           ),
         "palette inside the recorded window",
       );
@@ -423,37 +509,106 @@ try {
     await frame(dialog, "quick-open-search", /server\.go/i);
     await enter(dialog);
     dialog = await videoPicker();
-    await frame(dialog, "quick-open-viewers", /Back to files/i);
-    await type(dialog, "bat");
-    await enter(dialog);
-    const preview = await waitFor(async () => {
-      const view = await request("session", "inspect", session.session_id);
-      return view.windows
-        .flatMap((window) =>
-          window.layers.flatMap((layer) => layer.blocks ?? []),
+    if (finderDemo) {
+      await frame(dialog, "quick-open-finder-action", /Reveal in Finder/i);
+      await type(dialog, "Reveal in Finder");
+      finderStart = (Date.now() - started) / 1000 - 1;
+      await enter(dialog);
+      const folder = await waitFor(
+        async () =>
+          (await finderWindows()).find(
+            (w) => String(w.window_id) === finderTarget[3] && w.is_frontmost,
+          ),
+        "Finder reveal of sample file",
+      );
+      if (!fitsRecording(folder))
+        throw new Error("Finder window is outside the recorded region.");
+      finderRegion = inset(folder.bounds);
+      const result = await peek(
+        "see",
+        ...finderTarget,
+        "--capture-engine",
+        "modern",
+        "--retina",
+        "--ocr",
+        "--fresh",
+        "--path",
+        join(root, "quick-open-finder-result.png"),
+      );
+      if (!/server\.go/i.test(JSON.stringify(result.ui_elements ?? [])))
+        throw new Error("Finder did not show the sample file.");
+      if (/sidebar/i.test(JSON.stringify(result.ui_elements ?? [])))
+        throw new Error("Finder sidebar is visible after reveal.");
+      if (
+        !result.ui_elements?.some(
+          (e) => e.role === "other" && e.label === "server.go",
         )
-        .find((block) => block.label === "Quick Open File — src/server.go");
-    }, "bat preview in the originating window");
-    await delay(1800);
-    await rexctl(
-      "send-key",
-      "-s",
-      session.session_id,
-      "-b",
-      preview.block_id,
-      "q",
-    );
-    await waitFor(async () => {
+      )
+        throw new Error("Finder did not select server.go.");
+      // Keep the file list and omit the blank rows, path and status bars.
+      await execute("ffmpeg", [
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-y",
+        "-i",
+        join(root, "quick-open-finder-result.png"),
+        "-vf",
+        "crop=iw:min(ih\\,600):0:0",
+        "-frames:v",
+        "1",
+        join(root, "finder-result-cropped.png"),
+      ]);
+      frames.push({
+        name: "quick-open-finder-result",
+        path: join(root, "finder-result-cropped.png"),
+      });
       const view = await request("session", "inspect", session.session_id);
-      return !JSON.stringify(view).includes(preview.block_id);
-    }, "preview closed on exit");
-    await delay(800);
+      if (JSON.stringify(view).includes("Quick Open File —"))
+        throw new Error("The Finder action created a preview pane.");
+      await delay(2200);
+    } else {
+      await frame(dialog, "quick-open-viewers", /Back to files/i);
+      await type(dialog, "bat");
+      await enter(dialog);
+      const preview = await waitFor(async () => {
+        const view = await request("session", "inspect", session.session_id);
+        return view.windows
+          .flatMap((window) =>
+            window.layers.flatMap((layer) => layer.blocks ?? []),
+          )
+          .find((block) => block.label === "Quick Open File — src/server.go");
+      }, "bat preview in the originating window");
+      await delay(1800);
+      await rexctl(
+        "send-key",
+        "-s",
+        session.session_id,
+        "-b",
+        preview.block_id,
+        "q",
+      );
+      await waitFor(async () => {
+        const view = await request("session", "inspect", session.session_id);
+        return !JSON.stringify(view).includes(preview.block_id);
+      }, "preview closed on exit");
+      await delay(800);
+    }
     const elapsed = (Date.now() - started) / 1000;
     if (elapsed >= duration)
       throw new Error("The demo outlasted the recording.");
     const [code] = await complete;
     if (code !== 0) throw new Error("Live capture failed. See recording.log.");
     await mkdir(output, { recursive: true });
+    let videoFilter =
+      "fps=30,crop=trunc(iw/2)*2:trunc(min(ih\\,iw*0.6)/2)*2:0:0,scale=1280:-2";
+    if (finderDemo) {
+      const w = Math.min(rexRegion[2], finderRegion[2]);
+      const h = Math.min(rexRegion[3], finderRegion[3], 640);
+      const offset = (axis, dimension) =>
+        `if(lt(t\\,${finderStart.toFixed(2)})\\,${dimension}*${rexRegion[axis] - region[axis]}/${region[axis + 2]}\\,${dimension}*${finderRegion[axis] - region[axis]}/${region[axis + 2]})`;
+      videoFilter = `fps=30,crop=trunc(iw*${w}/${region[2]}/2)*2:trunc(ih*${h}/${region[3]}/2)*2:${offset(0, "iw")}:${offset(1, "ih")},scale=1280:-2`;
+    }
     await execute(
       "ffmpeg",
       [
@@ -468,7 +623,7 @@ try {
         "-t",
         (elapsed - 1).toFixed(2),
         "-vf",
-        "fps=30,crop=trunc(iw/2)*2:trunc(min(ih\\,iw*0.6)/2)*2:0:0,scale=1280:-2",
+        videoFilter,
         "-c:v",
         "libx264",
         "-pix_fmt",
@@ -476,10 +631,19 @@ try {
         "-movflags",
         "+faststart",
         "-an",
-        join(output, "quick-open-demo.mp4"),
+        join(
+          output,
+          finderDemo ? "quick-open-finder.mp4" : "quick-open-demo.mp4",
+        ),
       ],
       { timeout: 30000 },
     );
+    if (finderDemo) {
+      for (const f of frames.filter((f) =>
+        f.name.startsWith("quick-open-finder-"),
+      ))
+        await copyFile(f.path, join(output, `${f.name}.png`));
+    }
     saved = true;
     console.log(`Live demo saved in ${output}`);
   } else {
@@ -530,9 +694,21 @@ try {
 } finally {
   try {
     await stop(recorder);
+    if (finderTarget) {
+      if (restoreSidebar)
+        await peek(
+          "press",
+          "cmd+option+s",
+          ...finderTarget,
+          "--foreground",
+        ).catch(() => {});
+      await peek("window", "close", ...finderTarget).catch(() => {});
+    }
     await stop(desktop);
     await stop(server);
-    if (saved) await rm(root, { recursive: true, force: true });
+    // Delete raw Finder video and images even if the task fails.
+    if (root && (saved || finderDemo))
+      await rm(root, { recursive: true, force: true });
   } finally {
     await rmdir(lock);
   }

@@ -28,7 +28,7 @@ func copyPath(ctx context.Context, path string) error {
 		return errors.New("missing file path")
 	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/pbcopy")
-	cmd.Env = append(os.Environ(), "LC_CTYPE=en_US.UTF-8")
+	cmd.Env = append(os.Environ(), "LC_ALL=en_US.UTF-8")
 	cmd.Stdin = strings.NewReader(path)
 	return cmd.Run()
 }

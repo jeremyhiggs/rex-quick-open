@@ -11,7 +11,7 @@ and [Semantic Versioning](https://semver.org/) for versions.
 
 ### Changed
 
-- Replace the demo GIF with a live screen recording.
+- Add live recordings of file previews and the Finder reveal workflow.
 
 ## [0.1.0] - 2026-12-09
 

@@ -90,8 +90,10 @@ checkout. These actions do not open a preview. Copy path needs a local Mac
 client; Rex has no clipboard write action for iOS.
 
 [Watch the Finder demo (MP4, 27 seconds)](docs/assets/quick-open-finder.mp4).
-See the [file actions](docs/assets/quick-open-finder-action.png) and
-[selected file in Finder](docs/assets/quick-open-finder-result.png).
+
+![Reveal in Finder and Copy path in the Rex picker](docs/assets/quick-open-finder-action.png)
+
+![Finder selects server.go in its enclosing folder](docs/assets/quick-open-finder-result.png)
 
 ![Read-only bat preview to the right of the original terminal](docs/assets/quick-open-preview.png)
 

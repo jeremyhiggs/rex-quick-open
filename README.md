@@ -89,6 +89,10 @@ for local files. Choose **Copy path** to copy the full path, even for a remote
 checkout. These actions do not open a preview. Copy path needs a local Mac
 client; Rex has no clipboard write action for iOS.
 
+[Watch the Finder demo (MP4, 27 seconds)](docs/assets/quick-open-finder.mp4).
+See the [file actions](docs/assets/quick-open-finder-action.png) and
+[selected file in Finder](docs/assets/quick-open-finder-result.png).
+
 ![Read-only bat preview to the right of the original terminal](docs/assets/quick-open-preview.png)
 
 The preview title shows the worktree-relative path. Repeated opens from the
@@ -194,6 +198,9 @@ The video mode uses macOS `screencapture` to record the test window and its
 palette as you type. It needs screen recording access for the recorder.
 Keep the test window in front until the capture ends. FFmpeg trims the clip
 and crops out blank space. The default capture mode saves screenshots.
+Run `mise run capture:demo -- --finder` for the Finder video and screenshots.
+The task hides the sample Finder window's sidebar before recording. It crops
+the clip to the active test window and restores the sidebar before closing.
 
 To publish a release, update the version and add matching changelog notes.
 Merge the PR into `main`. See [how releases work](docs/release-and-installation.md).

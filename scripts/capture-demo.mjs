@@ -472,20 +472,28 @@ try {
         `Recording sample windows: ${JSON.stringify({ rexRegion, finderRegion, region })}`,
       );
     }
+    const videoCrop = finderDemo
+      ? [
+          rexRegion[0],
+          rexRegion[1],
+          Math.min(rexRegion[2], finderRegion[2]),
+          Math.min(rexRegion[3], finderRegion[3], 640),
+        ]
+      : rexRegion;
     const videoPicker = () =>
       waitFor(
         async () =>
           (await windows()).find(
             (window) =>
               window.window_id !== main.window_id &&
-              window.bounds.x >= rexRegion[0] &&
-              window.bounds.y >= rexRegion[1] &&
+              window.bounds.x >= videoCrop[0] &&
+              window.bounds.y >= videoCrop[1] &&
               window.bounds.x + window.bounds.width <=
-                rexRegion[0] + rexRegion[2] &&
+                videoCrop[0] + videoCrop[2] &&
               window.bounds.y + window.bounds.height <=
-                rexRegion[1] + rexRegion[3],
+                videoCrop[1] + videoCrop[3],
           ),
-        "palette inside the recorded window",
+        "palette inside the final video crop",
       );
     const recording = join(root, "live.mov");
     const duration = 35;
@@ -524,6 +532,8 @@ try {
       if (!fitsRecording(folder))
         throw new Error("Finder window is outside the recorded region.");
       finderRegion = inset(folder.bounds);
+      if (finderRegion[2] < videoCrop[2] || finderRegion[3] < videoCrop[3])
+        throw new Error("Finder shrank below the final video crop.");
       const result = await peek(
         "see",
         ...finderTarget,
@@ -603,8 +613,7 @@ try {
     let videoFilter =
       "fps=30,crop=trunc(iw/2)*2:trunc(min(ih\\,iw*0.6)/2)*2:0:0,scale=1280:-2";
     if (finderDemo) {
-      const w = Math.min(rexRegion[2], finderRegion[2]);
-      const h = Math.min(rexRegion[3], finderRegion[3], 640);
+      const [, , w, h] = videoCrop;
       const offset = (axis, dimension) =>
         `if(lt(t\\,${finderStart.toFixed(2)})\\,${dimension}*${rexRegion[axis] - region[axis]}/${region[axis + 2]}\\,${dimension}*${finderRegion[axis] - region[axis]}/${region[axis + 2]})`;
       videoFilter = `fps=30,crop=trunc(iw*${w}/${region[2]}/2)*2:trunc(ih*${h}/${region[3]}/2)*2:${offset(0, "iw")}:${offset(1, "ih")},scale=1280:-2`;

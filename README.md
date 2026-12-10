@@ -4,7 +4,7 @@ Find and preview files in local or remote Git worktrees from the Rex command
 palette. Quick Open opens a read-only preview beside the originating terminal.
 It needs no separate language runtime.
 
-![Quick Open File demo showing search, viewer choice, and file preview](docs/assets/quick-open-demo.gif)
+[Watch the Quick Open File demo (MP4, 24 seconds)](docs/assets/quick-open-demo.mp4)
 
 ## Installation
 
@@ -179,6 +179,12 @@ to a stable location, then register it.
 On macOS, run `mise run capture:demo` to make new captures in a temporary Rex
 server and window. This task needs Rex, `bat`, and the signed Peekaboo app.
 Grant Peekaboo screen recording and Accessibility permissions.
+For a live MP4, run `mise run capture:demo -- --video`. The video goes to
+`docs/assets/quick-open-demo.mp4`.
+The video mode uses macOS `screencapture` to record the test window and its
+palette as you type. It needs screen recording access for the recorder.
+Keep the test window in front until the capture ends. FFmpeg trims the clip
+and crops out blank space. The default capture mode saves screenshots.
 
 To publish a release, update the version and add matching changelog notes.
 Merge the PR into `main`. See [how releases work](docs/release-and-installation.md).

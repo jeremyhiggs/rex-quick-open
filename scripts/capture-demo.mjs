@@ -6,7 +6,6 @@ import {
   mkdir,
   mkdtemp,
   open,
-  readFile,
   realpath,
   rm,
   rmdir,
@@ -29,6 +28,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 }
 const repository = fileURLToPath(new URL("..", import.meta.url));
 const output = join(repository, "docs", "assets");
+const recordVideo = process.argv.includes("--video");
 const installed = "/Applications/Rex.app";
 const rex = join(
   installed,
@@ -85,7 +85,7 @@ if (
   );
 }
 await mkdir(lock, { mode: 0o700 });
-let root, server, desktop;
+let root, server, desktop, recorder;
 let saved = false;
 try {
   root = await realpath(await mkdtemp("/private/tmp/rexqo-demo-"));
@@ -318,7 +318,7 @@ try {
   // Focus the app on the test server, not the user's Rex app. Some Mac
   // spaces need Rex to have focus for the palette to show.
   await peek("app", "focus", "--pid", pid, "--foreground");
-  await waitFor(
+  const focusedMain = await waitFor(
     async () =>
       (await windows()).find(
         (w) => w.window_id === main.window_id && w.is_frontmost,
@@ -331,7 +331,7 @@ try {
       "Rex palette",
     );
   const frames = [];
-  async function frame(window, name, duration, expected) {
+  async function frame(window, name, expected) {
     await delay(400);
     const current = (await windows()).find(
       (w) => w.window_id === window.window_id,
@@ -351,7 +351,7 @@ try {
       "--path",
       path,
     );
-    frames.push({ name, path, duration });
+    frames.push({ name, path });
     await writeFile(
       join(root, `${name}.json`),
       JSON.stringify(result, null, 2),
@@ -370,6 +370,7 @@ try {
       "--accept-dispatched",
       "--clear",
       "--foreground",
+      ...(recordVideo ? ["--delay", "80ms"] : []),
     );
     await delay(300);
   }
@@ -377,110 +378,158 @@ try {
     await peek("press", "return", ...target(window), "--foreground");
     await delay(500);
   }
-  await rexctl("-C", client.client_id, "do", "client.palette.toggle");
-  let dialog = await picker();
-  await type(dialog, "Quick Open File");
-  await frame(dialog, "quick-open-palette", 1.8, /Quick Open File/i);
-  await enter(dialog);
-  dialog = await picker();
-  await frame(dialog, "quick-open-files", 1.6, /Back to command palette/i);
-  // The first row returns to Rex's main palette. Select it to exercise Back.
-  await enter(dialog);
-  dialog = await picker();
-  await frame(
-    dialog,
-    "quick-open-returned-palette",
-    1.2,
-    /Command Palette Search/i,
-  );
-  await type(dialog, "Quick Open File");
-  await enter(dialog);
-  dialog = await picker();
-  await type(dialog, "server");
-  await frame(dialog, "quick-open-search", 1.8, /server\.go/i);
-  await enter(dialog);
-  dialog = await picker();
-  await frame(dialog, "quick-open-viewers", 2.2, /Back to files/i);
-  await enter(dialog);
-  dialog = await picker();
-  await frame(dialog, "quick-open-back", 1.4, /Back to command palette/i);
-  await type(dialog, "server");
-  await enter(dialog);
-  dialog = await picker();
-  await type(dialog, "bat");
-  await enter(dialog);
-  await waitFor(async () => {
-    const view = await request("session", "inspect", session.session_id);
-    return JSON.stringify(view).includes("Quick Open File — src/server.go");
-  }, "bat preview in the originating window");
-  await frame(main, "quick-open-preview", 3.4, /Quick Open File.*server\.go/i);
-  // Encoding doesn't need the desktop: release focus as soon as capture ends.
-  await stop(desktop);
-  await stop(server);
-
-  // Make a short animation from the Rex windows, not the desktop.
-  // Fit each frame to the same size before joining them.
-  let width = 0,
-    height = 0;
-  for (const { path } of frames) {
-    const png = await readFile(path);
-    width = Math.max(width, png.readUInt32BE(16));
-    height = Math.max(height, png.readUInt32BE(20));
-  }
-  const canvasWidth = Math.min(width, 1200);
-  const canvasHeight = Math.round((height * canvasWidth) / width);
-  const manifest = ["ffconcat version 1.0"];
-  for (const f of frames) {
-    const normalized = `${f.name}-frame.png`;
+  if (recordVideo) {
+    // Record the screen region inside the test window. The palette has
+    // its own window, so a recording of the terminal alone would miss it.
+    const { x, y, width, height } = focusedMain.bounds;
+    const region = [
+      Math.ceil(x + 8),
+      Math.ceil(y + 8),
+      Math.floor(width - 16),
+      Math.floor(height - 16),
+    ];
+    const videoPicker = () =>
+      waitFor(
+        async () =>
+          (await windows()).find(
+            (window) =>
+              window.window_id !== main.window_id &&
+              window.bounds.x >= region[0] &&
+              window.bounds.y >= region[1] &&
+              window.bounds.x + window.bounds.width <= region[0] + region[2] &&
+              window.bounds.y + window.bounds.height <= region[1] + region[3],
+          ),
+        "palette inside the recorded window",
+      );
+    const recording = join(root, "live.mov");
+    const duration = 35;
+    recorder = await launch(
+      "/usr/sbin/screencapture",
+      ["-v", `-V${duration}`, `-R${region.join(",")}`, "-x", recording],
+      "recording.log",
+    );
+    const complete = once(recorder, "exit");
+    const started = Date.now();
+    await delay(1800);
+    if (recorder.exitCode !== null)
+      throw new Error("Live capture failed to start.");
+    await rexctl("-C", client.client_id, "do", "client.palette.toggle");
+    let dialog = await videoPicker();
+    await type(dialog, "Quick Open File");
+    await frame(dialog, "quick-open-palette", /Quick Open File/i);
+    await enter(dialog);
+    dialog = await videoPicker();
+    await type(dialog, "server");
+    await frame(dialog, "quick-open-search", /server\.go/i);
+    await enter(dialog);
+    dialog = await videoPicker();
+    await frame(dialog, "quick-open-viewers", /Back to files/i);
+    await type(dialog, "bat");
+    await enter(dialog);
+    const preview = await waitFor(async () => {
+      const view = await request("session", "inspect", session.session_id);
+      return view.windows
+        .flatMap((window) =>
+          window.layers.flatMap((layer) => layer.blocks ?? []),
+        )
+        .find((block) => block.label === "Quick Open File — src/server.go");
+    }, "bat preview in the originating window");
+    await delay(1800);
+    await rexctl(
+      "send-key",
+      "-s",
+      session.session_id,
+      "-b",
+      preview.block_id,
+      "q",
+    );
+    await waitFor(async () => {
+      const view = await request("session", "inspect", session.session_id);
+      return !JSON.stringify(view).includes(preview.block_id);
+    }, "preview closed on exit");
+    await delay(800);
+    const elapsed = (Date.now() - started) / 1000;
+    if (elapsed >= duration)
+      throw new Error("The demo outlasted the recording.");
+    const [code] = await complete;
+    if (code !== 0) throw new Error("Live capture failed. See recording.log.");
+    await mkdir(output, { recursive: true });
     await execute(
       "ffmpeg",
       [
         "-loglevel",
         "error",
         "-nostdin",
-        "-i",
-        f.path,
-        "-vf",
-        `scale=${canvasWidth}:${canvasHeight}:force_original_aspect_ratio=decrease,pad=${canvasWidth}:${canvasHeight}:(ow-iw)/2:(oh-ih)/2:color=0x202124`,
-        "-frames:v",
+        "-y",
+        "-ss",
         "1",
-        join(root, normalized),
+        "-i",
+        recording,
+        "-t",
+        (elapsed - 1).toFixed(2),
+        "-vf",
+        "fps=30,crop=trunc(iw/2)*2:trunc(min(ih\\,iw*0.6)/2)*2:0:0,scale=1280:-2",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        "-an",
+        join(output, "quick-open-demo.mp4"),
       ],
       { timeout: 30000 },
     );
-    manifest.push(`file '${normalized}'`, `duration ${f.duration}`);
+    saved = true;
+    console.log(`Live demo saved in ${output}`);
+  } else {
+    await rexctl("-C", client.client_id, "do", "client.palette.toggle");
+    let dialog = await picker();
+    await type(dialog, "Quick Open File");
+    await frame(dialog, "quick-open-palette", /Quick Open File/i);
+    await enter(dialog);
+    dialog = await picker();
+    await frame(dialog, "quick-open-files", /Back to command palette/i);
+    // The first row returns to Rex's main palette. Select it to exercise Back.
+    await enter(dialog);
+    dialog = await picker();
+    await frame(
+      dialog,
+      "quick-open-returned-palette",
+      /Command Palette Search/i,
+    );
+    await type(dialog, "Quick Open File");
+    await enter(dialog);
+    dialog = await picker();
+    await type(dialog, "server");
+    await frame(dialog, "quick-open-search", /server\.go/i);
+    await enter(dialog);
+    dialog = await picker();
+    await frame(dialog, "quick-open-viewers", /Back to files/i);
+    await enter(dialog);
+    dialog = await picker();
+    await frame(dialog, "quick-open-back", /Back to command palette/i);
+    await type(dialog, "server");
+    await enter(dialog);
+    dialog = await picker();
+    await type(dialog, "bat");
+    await enter(dialog);
+    await waitFor(async () => {
+      const view = await request("session", "inspect", session.session_id);
+      return JSON.stringify(view).includes("Quick Open File — src/server.go");
+    }, "bat preview in the originating window");
+    await frame(main, "quick-open-preview", /Quick Open File.*server\.go/i);
+    await stop(desktop);
+    await stop(server);
+    await mkdir(output, { recursive: true });
+    for (const f of frames)
+      await copyFile(f.path, join(output, `${f.name}.png`));
+    saved = true;
+    console.log(`Demo assets saved in ${output}`);
   }
-  manifest.push(`file '${frames.at(-1).name}-frame.png'`);
-  await writeFile(join(root, "demo.ffconcat"), `${manifest.join("\n")}\n`);
-  await execute(
-    "ffmpeg",
-    [
-      "-loglevel",
-      "error",
-      "-f",
-      "concat",
-      "-i",
-      "demo.ffconcat",
-      "-vf",
-      "split[a][b];[a]palettegen[p];[b][p]paletteuse",
-      "-fps_mode",
-      "vfr",
-      "-loop",
-      "0",
-      "quick-open-demo.gif",
-    ],
-    { cwd: root, timeout: 30000 },
-  );
-  await mkdir(output, { recursive: true });
-  for (const f of frames) await copyFile(f.path, join(output, `${f.name}.png`));
-  await copyFile(
-    join(root, "quick-open-demo.gif"),
-    join(output, "quick-open-demo.gif"),
-  );
-  saved = true;
-  console.log(`Demo assets saved in ${output}`);
 } finally {
   try {
+    await stop(recorder);
     await stop(desktop);
     await stop(server);
     if (saved) await rm(root, { recursive: true, force: true });

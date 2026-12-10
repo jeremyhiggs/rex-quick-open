@@ -3,6 +3,12 @@
 We use [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) for these notes
 and [Semantic Versioning](https://semver.org/) for versions.
 
+## [Unreleased]
+
+### Changed
+
+- Replace the demo GIF with a live screen recording.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added
@@ -14,4 +20,5 @@ and [Semantic Versioning](https://semver.org/) for versions.
 - Standalone CLI, explicit Rex registration without an active pane, and embedded agent instructions.
 - Version-pinned mise installation or verified standalone binaries for AMD64 and ARM64 macOS, Linux, and Windows.
 
+[Unreleased]: https://github.com/jeremyhiggs/rex-quick-open/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/jeremyhiggs/rex-quick-open/releases/tag/v0.1.0

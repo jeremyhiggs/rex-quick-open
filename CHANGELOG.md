@@ -5,6 +5,10 @@ and [Semantic Versioning](https://semver.org/) for versions.
 
 ## [Unreleased]
 
+### Added
+
+- Reveal local files in Finder and copy full local or remote file paths from a Mac.
+
 ### Changed
 
 - Replace the demo GIF with a live screen recording.

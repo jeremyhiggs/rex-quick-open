@@ -191,19 +191,27 @@ func selectedFile(root, relative string) (string, error) {
 	return p, nil
 }
 
-func viewers(root, relative string) ([]viewer, error) {
+func inventoryFile(root, relative string) (string, error) {
 	p, err := selectedFile(root, relative)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	listed, err := gitOutput(ctx, root, "--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", relative)
 	cancel()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if !slices.Contains(paths(listed), filepath.ToSlash(relative)) {
-		return nil, fmt.Errorf("file is not in the current Git inventory: %s", relative)
+		return "", fmt.Errorf("file is not in the current Git inventory: %s", relative)
+	}
+	return p, nil
+}
+
+func viewers(root, relative string) ([]viewer, error) {
+	p, err := inventoryFile(root, relative)
+	if err != nil {
+		return nil, err
 	}
 	f, err := os.Open(p)
 	if err != nil {

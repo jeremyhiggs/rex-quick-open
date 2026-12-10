@@ -84,6 +84,11 @@ Use the first row to go back: **Back to files** or **Back to command palette**.
 Unavailable viewers show a reason. Selecting one returns to the menu because
 Rex does not support disabled rows.
 
+On Mac, choose **Reveal in Finder** to show the file in its folder. This works
+for local files. Choose **Copy path** to copy the full path, even for a remote
+checkout. These actions do not open a preview. Copy path needs a local Mac
+client; Rex has no clipboard write action for iOS.
+
 ![Read-only bat preview to the right of the original terminal](docs/assets/quick-open-preview.png)
 
 The preview title shows the worktree-relative path. Repeated opens from the
@@ -121,12 +126,16 @@ See also [jless](https://jless.io/) and [csvlens](https://github.com/YS-L/csvlen
 ```sh
 rex-quick-open open --session SESSION --block BLOCK
 rex-quick-open open --path README.md --viewer bat
+rex-quick-open open --path README.md --action finder
+rex-quick-open open --path README.md --action copy-path
 rex-quick-open open --server HOST --session SESSION --block BLOCK
 rex-quick-open skill
 ```
 
 Specify the session and block IDs if the origin is ambiguous. Use `--query`
 to start with a search. Omit `--viewer` to choose a viewer interactively.
+Use `--action copy-path` on Mac to copy a known path from a local or remote
+checkout. `--action finder` needs a local Mac checkout.
 The `skill` command prints [embedded agent instructions](cmd/rex-quick-open/skills/rex-quick-open/SKILL.md).
 You do not need to install the skill. Run `rex-quick-open --help` for all options.
 

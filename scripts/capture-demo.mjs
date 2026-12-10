@@ -152,7 +152,7 @@ try {
   await run("git", ["add", "."], project);
   await writeFile(
     config,
-    `dofile(${JSON.stringify(join(repository, "cmd/rex-quick-open/rex/quick_open.lua"))}){helper=${JSON.stringify(helper)}, rex=${JSON.stringify(rex)}}\n`,
+    `dofile(${JSON.stringify(join(repository, "cmd/rex-quick-open/rex/quick_open.lua"))}){helper=${JSON.stringify(helper)}, rex=${JSON.stringify(rex)}, platform="darwin"}\n`,
   );
   await execute("/usr/bin/ditto", [installed, app]);
   const plist = join(app, "Contents/Info.plist");

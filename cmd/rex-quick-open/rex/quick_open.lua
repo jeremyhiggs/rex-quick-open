@@ -210,6 +210,8 @@ return function(config)
 			return result
 		elseif args.operation == "viewers" then
 			return decode({ "viewers", root, args.path }, nil, deadline)
+		elseif args.operation == "path" then
+			return decode({ "file-path", root, args.path }, nil, deadline)
 		elseif args.operation == "launch" then
 			-- Check the viewer on the host before changing the pane layout.
 			local choices = decode({ "viewers", root, args.path }, nil, deadline)
@@ -306,6 +308,46 @@ return function(config)
 		return value
 	end
 
+	local function mac_client(ctx)
+		if config.platform ~= "darwin" then
+			return false
+		end
+		-- A desktop Rex action runs on the client host, even for a remote file.
+		if ctx.server then
+			return true
+		end
+		local client = ctx.client_id and rex.call("client.inspect", { client_id = ctx.client_id })
+		return client
+				and client.client
+				and client.client.info
+				and client.client.info.platform == "macos"
+				and client.client.principal
+				and client.client.principal.transport == "unix"
+			or false
+	end
+
+	local function file_action(ctx, root, path, action)
+		if action == "path" then
+			return request(ctx, { operation = "path", root = root, path = path })
+		end
+		if not mac_client(ctx) then
+			error("This file action needs a local Mac client", 0)
+		end
+		local selected
+		if action == "finder" then
+			if ctx.server then
+				error("Finder cannot reveal a file on another host", 0)
+			end
+			selected = decode({ "reveal", root, path })
+		elseif action == "copy-path" then
+			selected = request(ctx, { operation = "path", root = root, path = path })
+			command({ "clipboard", selected.path })
+		else
+			error("Unknown file action", 0)
+		end
+		return { action = action, path = selected.path }
+	end
+
 	local function back_to_palette(ctx)
 		-- A queued toggle can run while Rex is still dismissing the native
 		-- prompt. Reopen it on the same client after this action ends.
@@ -339,6 +381,9 @@ return function(config)
 	end
 
 	local function open(ctx, args)
+		if args.action and args.viewer then
+			error("Choose a viewer or a file action, not both", 0)
+		end
 		local origin = assert(ctx.block_id, "Quick Open requires an active terminal pane")
 		local session = assert(ctx.session_id, "Quick Open requires a Rex session")
 		local interactive = ctx.client_id and (ctx.origin == "palette" or ctx.origin == "key")
@@ -416,8 +461,8 @@ return function(config)
 					path = by_id[selected]
 				end
 			end
-			local viewer = args.viewer
-			if not viewer then
+			local viewer, action = args.viewer, args.action
+			if not viewer and not action then
 				local choices = request(ctx, { operation = "viewers", root = root, path = path })
 				local items, available = {}, {}
 				for _, item in ipairs(choices) do
@@ -434,7 +479,23 @@ return function(config)
 					title = "Back to files",
 					detail = #items == 0 and "No compatible viewers" or nil,
 				})
-				while not viewer do
+				local mac = mac_client(ctx)
+				if mac then
+					table.insert(items, {
+						id = "finder",
+						title = "Reveal in Finder",
+						detail = ctx.server and "File is on another host" or nil,
+						icon = "folder",
+					})
+					available.finder = not ctx.server
+				end
+				table.insert(items, {
+					id = "copy-path",
+					title = "Copy path",
+					detail = not mac and "Clipboard access needs a local Mac" or nil,
+				})
+				available["copy-path"] = mac
+				while not viewer and not action do
 					local selected = answer(rex.ui.pick({ title = "Open with…", items = items }))
 					if selected == nil then
 						return
@@ -443,9 +504,16 @@ return function(config)
 						path = nil
 						break
 					elseif available[selected] then
-						viewer = selected
+						if selected == "finder" or selected == "copy-path" then
+							action = selected
+						else
+							viewer = selected
+						end
 					end
 				end
+			end
+			if action then
+				return file_action(ctx, root, path, action)
 			end
 			if viewer then
 				-- iOS keeps its own visible pane when a server split gains focus.
@@ -487,7 +555,7 @@ return function(config)
 		title = "Quick Open File",
 		category = "Files",
 		keywords = "find search git preview",
-		args = { query = "string?", path = "string?", viewer = "string?" },
+		args = { query = "string?", path = "string?", viewer = "string?", action = "string?" },
 		run = open,
 	})
 end

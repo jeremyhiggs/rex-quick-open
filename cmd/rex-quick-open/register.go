@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -104,7 +105,7 @@ func register(args []string) error {
 		}
 		content = content[:a] + content[b:]
 	}
-	loader := fmt.Sprintf("\n%s\ndo\nlocal setup = (function()\n%s\nend)()\nsetup({helper = %s, rex = %s, path = %s, config_file = %s})\nend\n%s\n", start, plugin, luaString(exe), luaString(rexPath), luaString(bin+string(os.PathListSeparator)+os.Getenv("PATH")), luaString(path), end)
+	loader := fmt.Sprintf("\n%s\ndo\nlocal setup = (function()\n%s\nend)()\nsetup({helper = %s, rex = %s, path = %s, config_file = %s, platform = %s})\nend\n%s\n", start, plugin, luaString(exe), luaString(rexPath), luaString(bin+string(os.PathListSeparator)+os.Getenv("PATH")), luaString(path), luaString(runtime.GOOS), end)
 	// Write a test config next to the real one. Check it before the swap.
 	candidate, err := os.CreateTemp(filepath.Dir(path), ".quick-open-*.lua")
 	if err != nil {

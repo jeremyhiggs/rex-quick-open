@@ -15,6 +15,9 @@ rex-quick-open open --server HOST --session SESSION --block BLOCK
 Add `--query TEXT` to start with a search. Add `--path FILE` for a known
 worktree-relative path. Omit `--viewer` for interactive selection, or specify
 `bat`, `leaf`, `less`, `jless`, `csvlens`, `icat`, or `timg`.
+On Mac, use `--path FILE --action finder` to reveal a local file in Finder.
+Use `--path FILE --action copy-path` to copy the full path on the Mac, including
+for a remote checkout. Do not pass `--viewer` with `--action`.
 
 Pass paths as individual arguments. Do not type shell commands into the
 originating terminal. Quick Open opens a read-only preview to its right and

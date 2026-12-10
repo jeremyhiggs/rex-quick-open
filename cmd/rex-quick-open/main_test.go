@@ -28,4 +28,20 @@ func TestOpenFlagsWithOrWithoutSubcommand(t *testing.T) {
 			t.Fatalf("unexpected Rex arguments: %q, %v", out, err)
 		}
 	}
+	if err := run([]string{"open", "--rex", rex, "--path", "a b.md", "--action", "finder"}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := os.ReadFile(output)
+	if err != nil || !bytes.Contains(out, []byte(`{"path":"a b.md","action":"finder"}`)) {
+		t.Fatalf("unexpected Rex action arguments: %q, %v", out, err)
+	}
+	for _, args := range [][]string{
+		{"open", "--action", "finder"},
+		{"open", "--path", "file", "--action", "finder", "--viewer", "bat"},
+		{"open", "--path", "file", "--action", "unknown"},
+	} {
+		if err := run(args); err == nil {
+			t.Fatalf("accepted invalid action flags: %v", args)
+		}
+	}
 }

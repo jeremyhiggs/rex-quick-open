@@ -13,10 +13,10 @@ Quick Open never installs other tools for you.
 
 ### Install with mise
 
-Replace `0.1.0` with the published version you want:
+Replace `0.2.0` with the published version you want:
 
 ```sh
-mise use -g github:jeremyhiggs/rex-quick-open@0.1.0
+mise use -g github:jeremyhiggs/rex-quick-open@0.2.0
 mise x -- rex-quick-open register
 ```
 
@@ -52,7 +52,7 @@ server provides the palette action, register Quick Open there too.
 Use `rex hosts check` and `rex -S HOST ls --json` to identify `HOST` and `SESSION`:
 
 ```sh
-rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise use -g github:jeremyhiggs/rex-quick-open@0.1.0
+rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise use -g github:jeremyhiggs/rex-quick-open@0.2.0
 rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise x -- rex-quick-open register
 ```
 

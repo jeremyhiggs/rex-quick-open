@@ -1,0 +1,4 @@
+{
+  "includes": [".vale.ini"],
+  "plugins": ["npm:@dprint/ini@0.2.0"]
+}

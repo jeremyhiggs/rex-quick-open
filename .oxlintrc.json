@@ -1,0 +1,6 @@
+{
+  "rules": {
+    "eslint/complexity": ["warn", { "max": 15 }],
+    "eslint/no-unused-vars": "error"
+  }
+}

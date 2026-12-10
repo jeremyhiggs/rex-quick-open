@@ -6,7 +6,6 @@ import {
   mkdir,
   mkdtemp,
   open,
-  readFile,
   realpath,
   rm,
   rmdir,
@@ -29,6 +28,8 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 }
 const repository = fileURLToPath(new URL("..", import.meta.url));
 const output = join(repository, "docs", "assets");
+const finderDemo = process.argv.includes("--finder");
+const recordVideo = finderDemo || process.argv.includes("--video");
 const installed = "/Applications/Rex.app";
 const rex = join(
   installed,
@@ -85,7 +86,8 @@ if (
   );
 }
 await mkdir(lock, { mode: 0o700 });
-let root, server, desktop;
+let root, server, desktop, recorder, finderTarget;
+let restoreSidebar = false;
 let saved = false;
 try {
   root = await realpath(await mkdtemp("/private/tmp/rexqo-demo-"));
@@ -152,7 +154,7 @@ try {
   await run("git", ["add", "."], project);
   await writeFile(
     config,
-    `dofile(${JSON.stringify(join(repository, "cmd/rex-quick-open/rex/quick_open.lua"))}){helper=${JSON.stringify(helper)}, rex=${JSON.stringify(rex)}}\n`,
+    `dofile(${JSON.stringify(join(repository, "cmd/rex-quick-open/rex/quick_open.lua"))}){helper=${JSON.stringify(helper)}, rex=${JSON.stringify(rex)}, platform="darwin"}\n`,
   );
   await execute("/usr/bin/ditto", [installed, app]);
   const plist = join(app, "Contents/Info.plist");
@@ -318,7 +320,7 @@ try {
   // Focus the app on the test server, not the user's Rex app. Some Mac
   // spaces need Rex to have focus for the palette to show.
   await peek("app", "focus", "--pid", pid, "--foreground");
-  await waitFor(
+  const focusedMain = await waitFor(
     async () =>
       (await windows()).find(
         (w) => w.window_id === main.window_id && w.is_frontmost,
@@ -331,7 +333,7 @@ try {
       "Rex palette",
     );
   const frames = [];
-  async function frame(window, name, duration, expected) {
+  async function frame(window, name, expected) {
     await delay(400);
     const current = (await windows()).find(
       (w) => w.window_id === window.window_id,
@@ -351,7 +353,7 @@ try {
       "--path",
       path,
     );
-    frames.push({ name, path, duration });
+    frames.push({ name, path });
     await writeFile(
       join(root, `${name}.json`),
       JSON.stringify(result, null, 2),
@@ -370,6 +372,7 @@ try {
       "--accept-dispatched",
       "--clear",
       "--foreground",
+      ...(recordVideo ? ["--delay", "80ms"] : []),
     );
     await delay(300);
   }
@@ -377,113 +380,344 @@ try {
     await peek("press", "return", ...target(window), "--foreground");
     await delay(500);
   }
-  await rexctl("-C", client.client_id, "do", "client.palette.toggle");
-  let dialog = await picker();
-  await type(dialog, "Quick Open File");
-  await frame(dialog, "quick-open-palette", 1.8, /Quick Open File/i);
-  await enter(dialog);
-  dialog = await picker();
-  await frame(dialog, "quick-open-files", 1.6, /Back to command palette/i);
-  // The first row returns to Rex's main palette. Select it to exercise Back.
-  await enter(dialog);
-  dialog = await picker();
-  await frame(
-    dialog,
-    "quick-open-returned-palette",
-    1.2,
-    /Command Palette Search/i,
-  );
-  await type(dialog, "Quick Open File");
-  await enter(dialog);
-  dialog = await picker();
-  await type(dialog, "server");
-  await frame(dialog, "quick-open-search", 1.8, /server\.go/i);
-  await enter(dialog);
-  dialog = await picker();
-  await frame(dialog, "quick-open-viewers", 2.2, /Back to files/i);
-  await enter(dialog);
-  dialog = await picker();
-  await frame(dialog, "quick-open-back", 1.4, /Back to command palette/i);
-  await type(dialog, "server");
-  await enter(dialog);
-  dialog = await picker();
-  await type(dialog, "bat");
-  await enter(dialog);
-  await waitFor(async () => {
-    const view = await request("session", "inspect", session.session_id);
-    return JSON.stringify(view).includes("Quick Open File — src/server.go");
-  }, "bat preview in the originating window");
-  await frame(main, "quick-open-preview", 3.4, /Quick Open File.*server\.go/i);
-  // Encoding doesn't need the desktop: release focus as soon as capture ends.
-  await stop(desktop);
-  await stop(server);
-
-  // Make a short animation from the Rex windows, not the desktop.
-  // Fit each frame to the same size before joining them.
-  let width = 0,
-    height = 0;
-  for (const { path } of frames) {
-    const png = await readFile(path);
-    width = Math.max(width, png.readUInt32BE(16));
-    height = Math.max(height, png.readUInt32BE(20));
-  }
-  const canvasWidth = Math.min(width, 1200);
-  const canvasHeight = Math.round((height * canvasWidth) / width);
-  const manifest = ["ffconcat version 1.0"];
-  for (const f of frames) {
-    const normalized = `${f.name}-frame.png`;
+  if (recordVideo) {
+    // Record the screen region inside the test window. The palette has
+    // its own window, so a recording of the terminal alone would miss it.
+    const inset = ({ x, y, width, height }) => [
+      Math.ceil(x + 8),
+      Math.ceil(y + 8),
+      Math.floor(width - 16),
+      Math.floor(height - 16),
+    ];
+    let rexRegion = inset(focusedMain.bounds);
+    let region = rexRegion;
+    let finderRegion, finderStart;
+    const finderWindows = async () =>
+      (await peek("window", "list", "--app", "com.apple.finder")).windows;
+    const fitsRecording = ({ bounds: b }) =>
+      b.x >= region[0] - 8 &&
+      b.y >= region[1] - 8 &&
+      b.x + b.width <= region[0] + region[2] + 8 &&
+      b.y + b.height <= region[1] + region[3] + 8;
+    if (finderDemo) {
+      // Prepare a new Finder window for the test folder. Hide its sidebar
+      // before recording so the capture shows only the sample files.
+      const existing = new Set((await finderWindows()).map((w) => w.window_id));
+      await execute("/usr/bin/open", ["-R", join(project, "src/config.go")]);
+      const folder = await waitFor(
+        async () =>
+          (await finderWindows()).find(
+            (w) => !existing.has(w.window_id) && w.window_title === "src",
+          ),
+        "new Finder sample window",
+      );
+      finderTarget = [
+        "--app",
+        "com.apple.finder",
+        "--window-id",
+        String(folder.window_id),
+      ];
+      const sidebar = await peek(
+        "see",
+        ...finderTarget,
+        "--tree",
+        "--no-screenshot",
+        "--fresh",
+      );
+      if (/sidebar/i.test(JSON.stringify(sidebar.ui_elements ?? sidebar))) {
+        await peek("press", "cmd+option+s", ...finderTarget, "--foreground");
+        restoreSidebar = true;
+      }
+      const hidden = await peek(
+        "see",
+        ...finderTarget,
+        "--capture-engine",
+        "modern",
+        "--retina",
+        "--ocr",
+        "--fresh",
+        "--path",
+        join(root, "finder-preflight.png"),
+      );
+      if (/sidebar/i.test(JSON.stringify(hidden.ui_elements ?? hidden)))
+        throw new Error("Finder sidebar is still visible.");
+      await peek("app", "focus", "--pid", pid, "--foreground");
+      const refocused = await waitFor(
+        async () =>
+          (await windows()).find(
+            (w) => w.window_id === main.window_id && w.is_frontmost,
+          ),
+        "focused disposable terminal",
+      );
+      rexRegion = inset(refocused.bounds);
+      const sample = (await finderWindows()).find(
+        (w) => w.window_id === folder.window_id,
+      );
+      if (!sample) throw new Error("The sample Finder window closed.");
+      finderRegion = inset(sample.bounds);
+      // A window manager can tile the two windows side by side. Record both
+      // and crop to the relevant window at the real reveal action.
+      const left = Math.min(rexRegion[0], finderRegion[0]);
+      const top = Math.min(rexRegion[1], finderRegion[1]);
+      const right = Math.max(
+        rexRegion[0] + rexRegion[2],
+        finderRegion[0] + finderRegion[2],
+      );
+      const bottom = Math.max(
+        rexRegion[1] + rexRegion[3],
+        finderRegion[1] + finderRegion[3],
+      );
+      region = [left, top, right - left, bottom - top];
+      console.log(
+        `Recording sample windows: ${JSON.stringify({ rexRegion, finderRegion, region })}`,
+      );
+    }
+    const videoCrop = finderDemo
+      ? [
+          rexRegion[0],
+          rexRegion[1],
+          Math.min(rexRegion[2], finderRegion[2]),
+          Math.min(rexRegion[3], finderRegion[3], 640),
+        ]
+      : rexRegion;
+    const videoPicker = () =>
+      waitFor(
+        async () =>
+          (await windows()).find(
+            (window) =>
+              window.window_id !== main.window_id &&
+              window.bounds.x >= videoCrop[0] &&
+              window.bounds.y >= videoCrop[1] &&
+              window.bounds.x + window.bounds.width <=
+                videoCrop[0] + videoCrop[2] &&
+              window.bounds.y + window.bounds.height <=
+                videoCrop[1] + videoCrop[3],
+          ),
+        "palette inside the final video crop",
+      );
+    const recording = join(root, "live.mov");
+    const duration = 35;
+    recorder = await launch(
+      "/usr/sbin/screencapture",
+      ["-v", `-V${duration}`, `-R${region.join(",")}`, "-x", recording],
+      "recording.log",
+    );
+    const complete = once(recorder, "exit");
+    const started = Date.now();
+    await delay(1800);
+    if (recorder.exitCode !== null)
+      throw new Error("Live capture failed to start.");
+    await rexctl("-C", client.client_id, "do", "client.palette.toggle");
+    let dialog = await videoPicker();
+    await type(dialog, "Quick Open File");
+    await frame(dialog, "quick-open-palette", /Quick Open File/i);
+    await enter(dialog);
+    dialog = await videoPicker();
+    await type(dialog, "server");
+    await frame(dialog, "quick-open-search", /server\.go/i);
+    await enter(dialog);
+    dialog = await videoPicker();
+    if (finderDemo) {
+      await frame(dialog, "quick-open-finder-action", /Reveal in Finder/i);
+      await type(dialog, "Reveal in Finder");
+      finderStart = (Date.now() - started) / 1000 - 1;
+      await enter(dialog);
+      const folder = await waitFor(
+        async () =>
+          (await finderWindows()).find(
+            (w) => String(w.window_id) === finderTarget[3] && w.is_frontmost,
+          ),
+        "Finder reveal of sample file",
+      );
+      if (!fitsRecording(folder))
+        throw new Error("Finder window is outside the recorded region.");
+      finderRegion = inset(folder.bounds);
+      if (finderRegion[2] < videoCrop[2] || finderRegion[3] < videoCrop[3])
+        throw new Error("Finder shrank below the final video crop.");
+      const result = await peek(
+        "see",
+        ...finderTarget,
+        "--capture-engine",
+        "modern",
+        "--retina",
+        "--ocr",
+        "--fresh",
+        "--path",
+        join(root, "quick-open-finder-result.png"),
+      );
+      if (!/server\.go/i.test(JSON.stringify(result.ui_elements ?? [])))
+        throw new Error("Finder did not show the sample file.");
+      if (/sidebar/i.test(JSON.stringify(result.ui_elements ?? [])))
+        throw new Error("Finder sidebar is visible after reveal.");
+      if (
+        !result.ui_elements?.some(
+          (e) => e.role === "other" && e.label === "server.go",
+        )
+      )
+        throw new Error("Finder did not select server.go.");
+      // Keep the file list and omit the blank rows, path and status bars.
+      await execute("ffmpeg", [
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-y",
+        "-i",
+        join(root, "quick-open-finder-result.png"),
+        "-vf",
+        "crop=iw:min(ih\\,600):0:0",
+        "-frames:v",
+        "1",
+        join(root, "finder-result-cropped.png"),
+      ]);
+      frames.push({
+        name: "quick-open-finder-result",
+        path: join(root, "finder-result-cropped.png"),
+      });
+      const view = await request("session", "inspect", session.session_id);
+      if (JSON.stringify(view).includes("Quick Open File —"))
+        throw new Error("The Finder action created a preview pane.");
+      await delay(2200);
+    } else {
+      await frame(dialog, "quick-open-viewers", /Back to files/i);
+      await type(dialog, "bat");
+      await enter(dialog);
+      const preview = await waitFor(async () => {
+        const view = await request("session", "inspect", session.session_id);
+        return view.windows
+          .flatMap((window) =>
+            window.layers.flatMap((layer) => layer.blocks ?? []),
+          )
+          .find((block) => block.label === "Quick Open File — src/server.go");
+      }, "bat preview in the originating window");
+      await delay(1800);
+      await rexctl(
+        "send-key",
+        "-s",
+        session.session_id,
+        "-b",
+        preview.block_id,
+        "q",
+      );
+      await waitFor(async () => {
+        const view = await request("session", "inspect", session.session_id);
+        return !JSON.stringify(view).includes(preview.block_id);
+      }, "preview closed on exit");
+      await delay(800);
+    }
+    const elapsed = (Date.now() - started) / 1000;
+    if (elapsed >= duration)
+      throw new Error("The demo outlasted the recording.");
+    const [code] = await complete;
+    if (code !== 0) throw new Error("Live capture failed. See recording.log.");
+    await mkdir(output, { recursive: true });
+    let videoFilter =
+      "fps=30,crop=trunc(iw/2)*2:trunc(min(ih\\,iw*0.6)/2)*2:0:0,scale=1280:-2";
+    if (finderDemo) {
+      const [, , w, h] = videoCrop;
+      const offset = (axis, dimension) =>
+        `if(lt(t\\,${finderStart.toFixed(2)})\\,${dimension}*${rexRegion[axis] - region[axis]}/${region[axis + 2]}\\,${dimension}*${finderRegion[axis] - region[axis]}/${region[axis + 2]})`;
+      videoFilter = `fps=30,crop=trunc(iw*${w}/${region[2]}/2)*2:trunc(ih*${h}/${region[3]}/2)*2:${offset(0, "iw")}:${offset(1, "ih")},scale=1280:-2`;
+    }
     await execute(
       "ffmpeg",
       [
         "-loglevel",
         "error",
         "-nostdin",
-        "-i",
-        f.path,
-        "-vf",
-        `scale=${canvasWidth}:${canvasHeight}:force_original_aspect_ratio=decrease,pad=${canvasWidth}:${canvasHeight}:(ow-iw)/2:(oh-ih)/2:color=0x202124`,
-        "-frames:v",
+        "-y",
+        "-ss",
         "1",
-        join(root, normalized),
+        "-i",
+        recording,
+        "-t",
+        (elapsed - 1).toFixed(2),
+        "-vf",
+        videoFilter,
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        "-an",
+        join(
+          output,
+          finderDemo ? "quick-open-finder.mp4" : "quick-open-demo.mp4",
+        ),
       ],
       { timeout: 30000 },
     );
-    manifest.push(`file '${normalized}'`, `duration ${f.duration}`);
-  }
-  manifest.push(`file '${frames.at(-1).name}-frame.png'`);
-  await writeFile(join(root, "demo.ffconcat"), `${manifest.join("\n")}\n`);
-  await execute(
-    "ffmpeg",
-    [
-      "-loglevel",
-      "error",
-      "-f",
-      "concat",
-      "-i",
-      "demo.ffconcat",
-      "-vf",
-      "split[a][b];[a]palettegen[p];[b][p]paletteuse",
-      "-fps_mode",
-      "vfr",
-      "-loop",
-      "0",
-      "quick-open-demo.gif",
-    ],
-    { cwd: root, timeout: 30000 },
-  );
-  await mkdir(output, { recursive: true });
-  for (const f of frames) await copyFile(f.path, join(output, `${f.name}.png`));
-  await copyFile(
-    join(root, "quick-open-demo.gif"),
-    join(output, "quick-open-demo.gif"),
-  );
-  saved = true;
-  console.log(`Demo assets saved in ${output}`);
-} finally {
-  try {
+    if (finderDemo) {
+      for (const f of frames.filter((f) =>
+        f.name.startsWith("quick-open-finder-"),
+      ))
+        await copyFile(f.path, join(output, `${f.name}.png`));
+    }
+    saved = true;
+    console.log(`Live demo saved in ${output}`);
+  } else {
+    await rexctl("-C", client.client_id, "do", "client.palette.toggle");
+    let dialog = await picker();
+    await type(dialog, "Quick Open File");
+    await frame(dialog, "quick-open-palette", /Quick Open File/i);
+    await enter(dialog);
+    dialog = await picker();
+    await frame(dialog, "quick-open-files", /Back to command palette/i);
+    // The first row returns to Rex's main palette. Select it to exercise Back.
+    await enter(dialog);
+    dialog = await picker();
+    await frame(
+      dialog,
+      "quick-open-returned-palette",
+      /Command Palette Search/i,
+    );
+    await type(dialog, "Quick Open File");
+    await enter(dialog);
+    dialog = await picker();
+    await type(dialog, "server");
+    await frame(dialog, "quick-open-search", /server\.go/i);
+    await enter(dialog);
+    dialog = await picker();
+    await frame(dialog, "quick-open-viewers", /Back to files/i);
+    await enter(dialog);
+    dialog = await picker();
+    await frame(dialog, "quick-open-back", /Back to command palette/i);
+    await type(dialog, "server");
+    await enter(dialog);
+    dialog = await picker();
+    await type(dialog, "bat");
+    await enter(dialog);
+    await waitFor(async () => {
+      const view = await request("session", "inspect", session.session_id);
+      return JSON.stringify(view).includes("Quick Open File — src/server.go");
+    }, "bat preview in the originating window");
+    await frame(main, "quick-open-preview", /Quick Open File.*server\.go/i);
     await stop(desktop);
     await stop(server);
-    if (saved) await rm(root, { recursive: true, force: true });
+    await mkdir(output, { recursive: true });
+    for (const f of frames)
+      await copyFile(f.path, join(output, `${f.name}.png`));
+    saved = true;
+    console.log(`Demo assets saved in ${output}`);
+  }
+} finally {
+  try {
+    await stop(recorder);
+    if (finderTarget) {
+      if (restoreSidebar)
+        await peek(
+          "press",
+          "cmd+option+s",
+          ...finderTarget,
+          "--foreground",
+        ).catch(() => {});
+      await peek("window", "close", ...finderTarget).catch(() => {});
+    }
+    await stop(desktop);
+    await stop(server);
+    // Delete raw Finder video and images even if the task fails.
+    if (root && (saved || finderDemo))
+      await rm(root, { recursive: true, force: true });
   } finally {
     await rmdir(lock);
   }

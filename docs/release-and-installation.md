@@ -99,7 +99,7 @@ Use the [mise GitHub backend](https://mise.jdx.dev/dev-tools/backends/github.htm
 to manage a specific version. For Rex Quick Open:
 
 ```sh
-mise use -g github:jeremyhiggs/rex-quick-open@0.1.0
+mise use -g github:jeremyhiggs/rex-quick-open@0.2.0
 mise x -- rex-quick-open register
 ```
 

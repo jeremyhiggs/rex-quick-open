@@ -104,6 +104,26 @@ func run(args []string) error {
 			return errors.New("usage: preview ROOT FILE VIEWER")
 		}
 		return launchViewer(args[1], args[2], args[3])
+	case "file-path", "reveal":
+		if len(args) != 3 {
+			return errors.New("usage: file-path|reveal ROOT FILE")
+		}
+		var path string
+		var err error
+		if args[0] == "reveal" {
+			path, err = revealFile(ctx, args[1], args[2])
+		} else {
+			path, err = inventoryFile(args[1], args[2])
+		}
+		if err != nil {
+			return err
+		}
+		return jsonOut(map[string]string{"path": path})
+	case "clipboard":
+		if len(args) != 2 {
+			return errors.New("usage: clipboard PATH")
+		}
+		return copyPath(ctx, args[1])
 	case "open":
 		return invoke(args[1:])
 	case "register":
@@ -114,7 +134,7 @@ func run(args []string) error {
 		fmt.Printf("rex-quick-open %s\n", strings.TrimSpace(version))
 		return nil
 	case "help", "--help", "-h":
-		fmt.Println("rex-quick-open [open] [--server HOST] [--session ID] [--block ID] [--query TEXT] [--path FILE] [--viewer ID]\nrex-quick-open register [--config PATH]\nrex-quick-open skill [show]\nrex-quick-open --version")
+		fmt.Println("rex-quick-open [open] [--server HOST] [--session ID] [--block ID] [--query TEXT] [--path FILE] [--viewer ID | --action finder|copy-path]\nrex-quick-open register [--config PATH]\nrex-quick-open skill [show]\nrex-quick-open --version")
 		return nil
 	default:
 		if strings.HasPrefix(args[0], "-") {
@@ -132,6 +152,7 @@ func invoke(args []string) error {
 	query := f.String("query", "", "initial query")
 	path := f.String("path", "", "worktree-relative path")
 	viewer := f.String("viewer", "", "viewer ID")
+	action := f.String("action", "", "file action: finder or copy-path")
 	rex := f.String("rex", "rex", "Rex CLI path")
 	if err := f.Parse(args); err != nil {
 		return err
@@ -141,6 +162,9 @@ func invoke(args []string) error {
 	}
 	if !utf8.ValidString(*path) {
 		return errors.New("file path is not valid UTF-8")
+	}
+	if *action != "" && (*viewer != "" || *path == "" || (*action != "finder" && *action != "copy-path")) {
+		return errors.New("--action finder|copy-path requires --path and excludes --viewer")
 	}
 	argv := []string{"--autostart=false", "--timeout", "360s"}
 	if *server != "" {
@@ -153,19 +177,42 @@ func invoke(args []string) error {
 	if *block != "" {
 		argv = append(argv, "-b", *block)
 	}
+	requested := *action
+	if requested == "copy-path" {
+		requested = "path"
+	}
 	data, err := json.Marshal(struct {
 		Query  string `json:"query,omitempty"`
 		Path   string `json:"path,omitempty"`
 		Viewer string `json:"viewer,omitempty"`
-	}{*query, *path, *viewer})
+		Action string `json:"action,omitempty"`
+	}{*query, *path, *viewer, requested})
 	if err != nil {
 		return err
 	}
 	argv = append(argv, "--args", string(data))
 	cmd := exec.Command(*rex, argv...)
 	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	if *action == "copy-path" {
+		out, err := cmd.Output()
+		if err != nil {
+			return err
+		}
+		var result struct {
+			Path string `json:"path"`
+		}
+		if err := json.Unmarshal(out, &result); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := copyPath(ctx, result.Path); err != nil {
+			return err
+		}
+		return jsonOut(map[string]string{"action": *action, "path": result.Path})
+	}
+	cmd.Stdout = os.Stdout
 	return cmd.Run()
 }
 

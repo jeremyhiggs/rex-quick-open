@@ -13,6 +13,7 @@ local children = {}
 local no_worktree = false
 local remote_calls = 0
 local viewer_checks = 0
+local file_actions, viewer_pickers = {}, {}
 local close_race, slow_scan, refresh_race = false, false, false
 local failed_refresh_race, fail_next_refresh = false, false
 local expect_newer = false
@@ -107,6 +108,16 @@ rex = {
 					{ id = "leaf", title = "leaf", available = false, reason = "Not installed" },
 				})
 			end
+			if operation == "file-path" or operation == "reveal" then
+				local prefix = opts.timeout <= 6 and "/remote" or ""
+				file_actions[#file_actions + 1] = { operation, argv[3], argv[4], prefix }
+				return response({ path = prefix .. argv[3] .. "/" .. argv[4] })
+			end
+			if operation == "clipboard" then
+				assert(opts.timeout > 6)
+				file_actions[#file_actions + 1] = { operation, argv[3] }
+				return response("")
+			end
 			error("unexpected operation " .. operation)
 		end,
 	}),
@@ -131,7 +142,7 @@ rex = {
 	call = function(method, args)
 		if method == "client.inspect" then
 			assert(args.client_id == "client")
-			return { client = { info = { platform = platform } } }
+			return { client = { info = { platform = platform }, principal = { transport = "unix" } } }
 		end
 		if method == "client.perform" then
 			assert(args.client_id == "client" and args.block_id == "origin" and args.session_id == "session")
@@ -178,6 +189,7 @@ rex = {
 		pick = function(args)
 			prompt_count = prompt_count + 1
 			if args.title == "Open with…" then
+				viewer_pickers[#viewer_pickers + 1] = args.items
 				assert(args.items[1].id == "back")
 				assert(args.items[3].detail == "Not installed")
 				assert(args.items[3].subtitle == nil, "unavailability should only be shown once")
@@ -369,4 +381,38 @@ assert(remote_login.path == "src/main.go" and login_roots == 2)
 foreground = { path = "/usr/bin/another", user_id = 0, pid = 123 }
 local unknown, cwd_error = pcall(actions.quick_open_file, ctx, { path = "src/main.go", viewer = "bat" })
 assert(not unknown and cwd_error:find("Cannot determine", 1, true) and login_roots == 2)
+foreground = { cwd = root }
+ctx.server = nil
+ctx.origin = "palette"
+platform = "macos"
+assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", platform = "darwin" })
+local before_actions = #launched
+local special = "-- [你好] notes.md"
+prompts = { "finder" }
+local revealed = actions.quick_open_file(ctx, { path = special })
+assert(revealed.action == "finder" and revealed.path == root .. "/" .. special)
+assert(file_actions[#file_actions][1] == "reveal" and file_actions[#file_actions][3] == special)
+prompts = { "copy-path" }
+local copied = actions.quick_open_file(ctx, { path = special })
+assert(copied.action == "copy-path" and copied.path == root .. "/" .. special)
+assert(file_actions[#file_actions][1] == "clipboard" and file_actions[#file_actions][2] == copied.path)
+ctx.server = "remote"
+prompts = { "finder", "copy-path" }
+local remote_copy = actions.quick_open_file(ctx, { path = special })
+assert(remote_copy.path == "/remote" .. root .. "/" .. special)
+assert(file_actions[#file_actions][1] == "clipboard" and file_actions[#file_actions][2] == remote_copy.path)
+local remote_items = viewer_pickers[#viewer_pickers]
+assert(remote_items[#remote_items - 1].detail == "File is on another host")
+assert(not pcall(actions.quick_open_file, ctx, { path = special, action = "finder" }))
+local path_result = actions.quick_open_file(ctx, { path = special, action = "path" })
+assert(path_result.path == remote_copy.path and file_actions[#file_actions][1] == "file-path")
+ctx.server = nil
+platform = "ios"
+prompts = { "copy-path", "cancel" }
+assert(actions.quick_open_file(ctx, { path = special }) == nil)
+local ios_items = viewer_pickers[#viewer_pickers]
+assert(ios_items[#ios_items].detail == "Clipboard access needs a local Mac")
+assert(ios_items[#ios_items - 1].id == "leaf")
+assert(not pcall(actions.quick_open_file, ctx, { path = special, action = "copy-path" }))
+assert(#launched == before_actions, "File actions must not create a preview")
 print("Rex action tests passed")

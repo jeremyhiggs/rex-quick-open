@@ -4,7 +4,7 @@ Find and preview files in local or remote Git worktrees from the Rex command
 palette. Quick Open opens a read-only preview beside the originating terminal.
 It needs no separate language runtime.
 
-![Quick Open File demo showing search, viewer choice, and file preview](docs/assets/quick-open-demo.gif)
+[Watch the Quick Open File demo (MP4, 24 seconds)](docs/assets/quick-open-demo.mp4)
 
 ## Installation
 
@@ -13,10 +13,10 @@ Quick Open never installs other tools for you.
 
 ### Install with mise
 
-Replace `0.1.0` with the published version you want:
+Replace `0.2.0` with the published version you want:
 
 ```sh
-mise use -g github:jeremyhiggs/rex-quick-open@0.1.0
+mise use -g github:jeremyhiggs/rex-quick-open@0.2.0
 mise x -- rex-quick-open register
 ```
 
@@ -52,7 +52,7 @@ server provides the palette action, register Quick Open there too.
 Use `rex hosts check` and `rex -S HOST ls --json` to identify `HOST` and `SESSION`:
 
 ```sh
-rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise use -g github:jeremyhiggs/rex-quick-open@0.1.0
+rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise use -g github:jeremyhiggs/rex-quick-open@0.2.0
 rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise x -- rex-quick-open register
 ```
 
@@ -83,6 +83,17 @@ that are not valid UTF-8.
 Use the first row to go back: **Back to files** or **Back to command palette**.
 Unavailable viewers show a reason. Selecting one returns to the menu because
 Rex does not support disabled rows.
+
+On Mac, choose **Reveal in Finder** to show the file in its folder. This works
+for local files. Choose **Copy path** to copy the full path, even for a remote
+checkout. These actions do not open a preview. Copy path needs a local Mac
+client; Rex has no clipboard write action for iOS.
+
+[Watch the Finder demo (MP4, 27 seconds)](docs/assets/quick-open-finder.mp4).
+
+![Reveal in Finder and Copy path in the Rex picker](docs/assets/quick-open-finder-action.png)
+
+![Finder selects server.go in its enclosing folder](docs/assets/quick-open-finder-result.png)
 
 ![Read-only bat preview to the right of the original terminal](docs/assets/quick-open-preview.png)
 
@@ -121,12 +132,16 @@ See also [jless](https://jless.io/) and [csvlens](https://github.com/YS-L/csvlen
 ```sh
 rex-quick-open open --session SESSION --block BLOCK
 rex-quick-open open --path README.md --viewer bat
+rex-quick-open open --path README.md --action finder
+rex-quick-open open --path README.md --action copy-path
 rex-quick-open open --server HOST --session SESSION --block BLOCK
 rex-quick-open skill
 ```
 
 Specify the session and block IDs if the origin is ambiguous. Use `--query`
 to start with a search. Omit `--viewer` to choose a viewer interactively.
+Use `--action copy-path` on Mac to copy a known path from a local or remote
+checkout. `--action finder` needs a local Mac checkout.
 The `skill` command prints [embedded agent instructions](cmd/rex-quick-open/skills/rex-quick-open/SKILL.md).
 You do not need to install the skill. Run `rex-quick-open --help` for all options.
 
@@ -179,6 +194,15 @@ to a stable location, then register it.
 On macOS, run `mise run capture:demo` to make new captures in a temporary Rex
 server and window. This task needs Rex, `bat`, and the signed Peekaboo app.
 Grant Peekaboo screen recording and Accessibility permissions.
+For a live MP4, run `mise run capture:demo -- --video`. The video goes to
+`docs/assets/quick-open-demo.mp4`.
+The video mode uses macOS `screencapture` to record the test window and its
+palette as you type. It needs screen recording access for the recorder.
+Keep the test window in front until the capture ends. FFmpeg trims the clip
+and crops out blank space. The default capture mode saves screenshots.
+Run `mise run capture:demo -- --finder` for the Finder video and screenshots.
+The task hides the sample Finder window's sidebar before recording. It crops
+the clip to the active test window and restores the sidebar before closing.
 
 To publish a release, update the version and add matching changelog notes.
 Merge the PR into `main`. See [how releases work](docs/release-and-installation.md).

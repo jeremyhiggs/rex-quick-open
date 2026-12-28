@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -74,12 +75,14 @@ func TestResumedCodexUsesLatestRecordedCheckout(t *testing.T) {
 			t.Fatalf("resume %v = %q, %v, %v", test.args, thread, resumed, allowReported)
 		}
 	}
-	input := `{"type":"session_meta","payload":{"id":"` + thread + `","cwd":"/original"}}
-{"type":"turn_context","payload":{"cwd":"/checkout/src"}}
+	root := t.TempDir()
+	checkout := filepath.Join(root, "checkout", "src")
+	input := fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":%q}}
+{"type":"turn_context","payload":{"cwd":%q}}
 {"type":"turn_context","payload":{"cwd":"relative"}}
-{"type":"response_item","payload":{"cwd":"/unrelated"}}
-`
-	want := codexContext{Thread: thread, CWD: "/checkout/src"}
+{"type":"response_item","payload":{"cwd":%q}}
+`, thread, filepath.Join(root, "original"), checkout, filepath.Join(root, "unrelated"))
+	want := codexContext{Thread: thread, CWD: checkout}
 	if got := readCodexContext(strings.NewReader(input), thread); got != want {
 		t.Fatalf("resume context = %+v, want %+v", got, want)
 	}

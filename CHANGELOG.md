@@ -3,21 +3,27 @@
 We use [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) for these notes
 and [Semantic Versioning](https://semver.org/) for versions.
 
-## [0.3.0] - 2026-12-24
+## [0.3.0] - 2026-12-28
+
+### Added
+
+- **Quick Open Mentioned File** finds paths and titled links in any Rex terminal pane, newest first. It also reads links from saved Codex replies and can open linked files that Git ignores, such as screenshots.
+- Open videos with `timg`. Video and `icat` image previews fill the pane on iPhone and iPad. They refit when the pane changes size on Linux and macOS hosts.
 
 ### Changed
 
-- Replace the Quick Open palette picker with a floating Rex Lua block. Search the full worktree as you type and page through all matches.
-- Add Quick Open Mentioned File to filter and open paths from a terminal's output, newest first.
-- Highlight the selected row and show why compatible viewers are unavailable. The picker closes after opening a preview.
-- Request keyboard focus on supported iOS clients.
-- Press Left Arrow to go back from the viewer menu. Press Esc or Ctrl+Q to close the picker. The viewer menu also closes with `q`.
-- Require Rex Server 1.1.0 or later. The picker also supports 1.1.0 previews with Lua blocks, starting with preview 2. Registration installs the bundled Lua plugin and confirms Rex loads it.
+- Use a Rex custom block UI for file search. It opens as a floating pane on desktop and a temporary foreground tab on iPhone and iPad. Close it to return to the original pane, or open a file to focus its preview.
+- Search the full Git file inventory with the bundled fzf matcher. Results update when the background scan finishes. You can page through every match.
+- Require Rex Server 1.1.0 or later. Compatible 1.1 previews start with preview 2. To upgrade, install 0.3.0 and run `rex-quick-open register` on each host that provides the action or runs the picker.
 
 ### Fixed
 
-- Resolve the worktree from the shell when Rex can't read the foreground program's directory.
+- Recover the worktree for explicit and interactive Codex resumes on Linux when Rex cannot read the process's working directory. Use the shell's directory for other programs in that case.
 - Skip the Quick Open config block on Rex builds without the Lua plugin API.
+
+### Security
+
+- Update `golang.org/x/sys` to v0.44.0 to pick up the Windows fix. [GO-2026-5024](https://pkg.go.dev/vuln/GO-2026-5024)
 
 ## [0.2.0] - 2026-12-10
 

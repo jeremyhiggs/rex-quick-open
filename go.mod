@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/junegunn/fzf v0.76.0
-	golang.org/x/sys v0.35.0
+	golang.org/x/sys v0.44.0
 )
 
 require (

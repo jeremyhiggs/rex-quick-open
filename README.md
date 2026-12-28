@@ -107,9 +107,10 @@ in the Rex command palette. It lists worktree paths from that pane's output
 and scrollback, newest first. Type to filter with the same fuzzy matcher,
 then press Enter to choose a viewer. Ctrl+R reads the pane again.
 
-The picker reads visible paths and terminal file links. It shows link titles
-when available and searches both titles and paths. Explicit links can open
-files inside the worktree that Git ignores, such as generated screenshots.
+The picker reads paths and file links from any Rex terminal pane, including
+output from Claude Code, Antigravity, and OpenCode. It shows link titles when
+available and searches both titles and paths. Explicit links can open files
+inside the worktree that Git ignores, such as generated screenshots.
 The picker keeps line numbers in the selection metadata. When Rex identifies
 the current Codex thread, the picker also reads links from its saved replies,
 including links that open in the Codex sidebar.

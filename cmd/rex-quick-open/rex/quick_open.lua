@@ -211,28 +211,6 @@ return function(config)
 		return thread, false
 	end
 
-	local function checkout_location(session, origin, deadline)
-		local location, codex = terminal_location(session, origin)
-		if codex and codex.needs_cwd then
-			local thread, chosen = codex_thread(session, origin, codex.pid)
-			local helper_args = { "codex-context", tostring(codex.pid) }
-			if chosen and location.cwd then
-				helper_args[3], helper_args[4] = thread, location.cwd
-			end
-			local raw = command_result(helper_args, nil, deadline)
-			local context = raw and rex.json.decode(raw)
-			if context then
-				if context.resumed then
-					checked(context.cwd, "Cannot determine the resumed Codex checkout")
-				end
-				location.cwd = context.cwd or location.cwd
-				codex.thread = context.thread or thread
-			end
-			checked(location.cwd, "Cannot determine the originating pane's working directory")
-		end
-		return location, codex
-	end
-
 	local function local_host(session, origin)
 		local info = rex.session.describe_block({ session_id = session, block_id = origin })
 		local status = rex.call("server.status", {})
@@ -264,12 +242,34 @@ return function(config)
 		)
 	end
 
-	local function prepare(args, deadline)
-		local location = worktree(args, deadline)
-		if location.not_worktree then
-			return location
+	local function resolve_checkout(args, deadline)
+		local session, origin = args.session_id, args.block_id
+		local host = local_host(session, origin)
+		local location, codex = terminal_location(session, origin)
+		local thread, chosen
+		if codex and (args.mentioned or codex.needs_cwd) then
+			thread, chosen = codex_thread(session, origin, codex.pid)
 		end
-		local root = checked(location.root, "Cannot determine Git worktree")
+		if codex and codex.needs_cwd then
+			local helper_args = { "codex-context", tostring(codex.pid) }
+			if chosen and location.cwd then
+				helper_args[3], helper_args[4] = thread, location.cwd
+			end
+			local raw = command_result(helper_args, nil, deadline)
+			local context = raw and rex.json.decode(raw)
+			if context then
+				if context.resumed then
+					checked(context.cwd, "Cannot determine the resumed Codex checkout")
+				end
+				location.cwd = context.cwd or location.cwd
+				thread = context.thread or thread
+			end
+			checked(location.cwd, "Cannot determine the originating pane's working directory")
+		end
+		return { worktree = worktree(location, deadline), cwd = location.cwd, thread = thread, host = host }
+	end
+
+	local function prepare_inventory(root, deadline)
 		if not cache[root] then
 			local tracked, err = scan(root, "tracked", deadline)
 			if not tracked and err ~= timed_out then
@@ -288,7 +288,7 @@ return function(config)
 			end
 		end
 		start_refresh(root)
-		return { root = root, count = cache[root].count }
+		return cache[root].count
 	end
 
 	local function capture_output(session, origin)
@@ -313,19 +313,11 @@ return function(config)
 		return table.concat(parts)
 	end
 
-	local function prepare_mentions(args, location, codex, deadline)
-		local result = worktree(location, deadline)
-		if not result.root then
-			return result
-		end
+	local function prepare_mentions(args, pane, deadline)
+		local root = pane.worktree.root
 		local session, origin, id = args.session_id, args.block_id, args.picker_id
 		local output = capture_output(session, origin)
-		local helper_args = { "mentions", result.root, location.cwd or result.root }
-		local thread = codex and (codex.thread or codex_thread(session, origin, codex.pid))
-		if thread then
-			helper_args[#helper_args + 1] = thread
-		end
-		local references = command(helper_args, output, deadline)
+		local references = command({ "mentions", root, pane.cwd or root, pane.thread }, output, deadline)
 		local key = session .. ":" .. origin
 		local owner = pickers[key]
 		if
@@ -335,11 +327,25 @@ return function(config)
 		then
 			owner = pickers[key] or { id = id }
 			if owner.id == id then
-				owner.references, owner.mention_root = references, result.root
+				owner.references, owner.mention_root = references, root
 				pickers[key] = owner
 			end
 		end
-		return result, references
+		return references
+	end
+
+	local function prepare_picker(args, deadline)
+		local pane = resolve_checkout(args, deadline)
+		local result = pane.worktree
+		result.host = pane.host
+		if result.not_worktree then
+			return result
+		end
+		if args.mentioned then
+			return result, prepare_mentions(args, pane, deadline)
+		end
+		result.count = prepare_inventory(checked(result.root, "Cannot determine Git worktree"), deadline)
+		return result
 	end
 
 	local function file_helper(operation, linked)
@@ -660,9 +666,7 @@ rex.stop(0)
 			return { config_file = config.config_file, helper = helper }
 		elseif args.operation == "worktree" then
 			if args.session_id and args.block_id then
-				local_host(args.session_id, args.block_id)
-				local location = checkout_location(args.session_id, args.block_id, deadline)
-				return worktree(location, deadline)
+				return resolve_checkout(args, deadline).worktree
 			end
 			return worktree(args, deadline)
 		elseif args.operation == "picker_open" then
@@ -676,11 +680,7 @@ rex.stop(0)
 			end
 			return {}
 		elseif args.operation == "picker_prepare" then
-			local host = local_host(args.session_id, args.block_id)
-			local location, codex = checkout_location(args.session_id, args.block_id, deadline)
-			local result = args.mentioned and prepare_mentions(args, location, codex, deadline)
-				or prepare(location, deadline)
-			result.host = host
+			local result = prepare_picker(args, deadline)
 			return result
 		elseif args.operation == "refresh" then
 			local item = refresh_for_request(root, deadline)
@@ -695,10 +695,8 @@ rex.stop(0)
 					references = owner.references
 				end
 				if not references then
-					local_host(session, origin)
 					local prepared
-					local location, codex = checkout_location(session, origin, deadline)
-					prepared, references = prepare_mentions(args, location, codex, deadline)
+					prepared, references = prepare_picker(args, deadline)
 					if prepared.root ~= root then
 						error("Reopen Quick Open to load the current worktree", 0)
 					end
@@ -707,10 +705,10 @@ rex.stop(0)
 			end
 			-- The config VM can reload while Rex keeps the Lua block running.
 			if not cache[root] then
-				local prepared = prepare({ cwd = root }, deadline)
-				if prepared.root ~= root then
+				if worktree({ cwd = root }, deadline).root ~= root then
 					error("Reopen Quick Open to reload this checkout", 0)
 				end
+				prepare_inventory(root, deadline)
 			end
 			local item = cache[root]
 			local pending = active_refresh(root)
@@ -914,12 +912,16 @@ rex.stop(0)
 			end
 			return opened
 		end
-		local location, codex = terminal_location(session, origin)
-		if codex and codex.needs_cwd then
-			location.session_id, location.block_id = session, origin
+		local target = { session_id = session, block_id = origin }
+		if ctx.server then
+			local location, codex = terminal_location(session, origin)
+			target.cwd, target.login_pid = location.cwd, location.login_pid
+			if not (codex and codex.needs_cwd) then
+				target.session_id, target.block_id = nil, nil
+			end
 		end
-		location.operation = "worktree"
-		local prepared = request(ctx, location)
+		target.operation = "worktree"
+		local prepared = request(ctx, target)
 		if prepared.not_worktree then
 			error("Not a Git worktree. Change to a Git worktree in the originating pane and try again.", 0)
 		end

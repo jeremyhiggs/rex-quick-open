@@ -22,6 +22,7 @@ local remote_control = true
 local foreground = { cwd = root }
 local terminal_child
 local login_roots = 0
+local process_queries = 0
 local resumed_thread = "00000000-0000-7000-8000-000000000001"
 local codex_context = { resumed = true, cwd = root, thread = resumed_thread }
 local selected_resume = false
@@ -203,6 +204,7 @@ rex = {
 		end
 		if method == "com.superlogical.terminal.process" then
 			assert(args.block_id == "origin")
+			process_queries = process_queries + 1
 			return { foreground = foreground, child = terminal_child }
 		end
 		if method == "com.superlogical.terminal.program_resume_records" then
@@ -457,6 +459,10 @@ local selected = actions.quick_open_backend({}, prepare_resume)
 assert(selected.root == root, "use the thread selected after Codex started")
 references = actions.quick_open_backend({}, search_resume)
 assert(references.matches[1].title == "Entry point", "search the thread reported by Rex")
+ctx.server = nil
+local before_open = process_queries
+local local_file = actions.quick_open_file(ctx, { path = "src/main.go", action = "path" })
+assert(local_file.path == root .. "/src/main.go" and process_queries == before_open + 1)
 selected_resume = false
 terminal_child = nil
 foreground = { cwd = root }

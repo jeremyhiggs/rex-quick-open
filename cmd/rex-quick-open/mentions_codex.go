@@ -114,12 +114,14 @@ func resumedCodexContext(ctx context.Context, pid, reportedThread, shellCWD stri
 		return codexContext{}
 	}
 	argv := strings.Split(strings.TrimSuffix(string(command), "\x00"), "\x00")
-	if len(argv) < 2 || filepath.Base(argv[0]) != "codex" || argv[1] != "resume" {
+	thread, resumed, allowReported := codexResumeThread(argv)
+	if !resumed {
 		return codexContext{}
 	}
-	thread := codexResumeThread(argv)
-	result := savedCodexContext(thread)
-	if thread == "" && reportedThread != "" && !codexOverridesCheckout(argv[2:]) {
+	var result codexContext
+	if thread != "" {
+		result = savedCodexContext(thread)
+	} else if allowReported && reportedThread != "" {
 		result = reportedCodexContext(ctx, reportedThread, shellCWD)
 	}
 	result.Resumed = true
@@ -168,50 +170,46 @@ func sameProcessUser(status string) bool {
 	return false
 }
 
-func codexResumeThread(argv []string) string {
-	if len(argv) < 3 || filepath.Base(argv[0]) != "codex" || argv[1] != "resume" || codexOverridesCheckout(argv[2:]) {
-		return ""
+func codexResumeThread(argv []string) (thread string, resumed, allowReported bool) {
+	if len(argv) < 2 || filepath.Base(argv[0]) != "codex" || argv[1] != "resume" {
+		return "", false, false
 	}
+	var last bool
 	for _, arg := range argv[2:] {
 		option, _, _ := strings.Cut(arg, "=")
-		if option == "--last" {
-			return ""
+		switch option {
+		case "--last":
+			last = true
+		case "--cd", "--worktree", "--remote", "--cloud":
+			return "", true, false
 		}
+		if strings.HasPrefix(option, "-C") {
+			return "", true, false
+		}
+	}
+	if last {
+		return "", true, true
 	}
 	for args := argv[2:]; len(args) > 0; args = args[1:] {
 		arg := args[0]
 		if codexThreadID.MatchString(arg) {
-			return strings.ToLower(arg)
+			return strings.ToLower(arg), true, true
 		}
 		switch option, _, inline := strings.Cut(arg, "="); option {
 		case "--sandbox", "-s", "--ask-for-approval", "-a",
 			"--config", "-c", "--model", "-m", "--profile", "-p":
 			if !inline {
 				if len(args) < 2 {
-					return ""
+					return "", true, true
 				}
 				args = args[1:]
 			}
 		case "--no-alt-screen", "--all":
 		default:
-			return ""
+			return "", true, true
 		}
 	}
-	return ""
-}
-
-func codexOverridesCheckout(args []string) bool {
-	for _, arg := range args {
-		option, _, _ := strings.Cut(arg, "=")
-		switch option {
-		case "--cd", "--worktree", "--remote", "--cloud":
-			return true
-		}
-		if strings.HasPrefix(option, "-C") {
-			return true
-		}
-	}
-	return false
+	return "", true, true
 }
 
 func readCodexContext(input io.Reader, thread string) codexContext {

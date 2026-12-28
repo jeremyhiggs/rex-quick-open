@@ -53,17 +53,25 @@ func TestResumedCodexUsesLatestRecordedCheckout(t *testing.T) {
 	const thread = "00000000-0000-7000-8000-000000000001"
 	args := []string{"codex", "resume", "--sandbox", "workspace-write",
 		"--ask-for-approval", "on-request", "--no-alt-screen", thread}
-	if got := codexResumeThread(args); got != thread {
-		t.Fatalf("resume thread = %q, want %q", got, thread)
+	if got, resumed, _ := codexResumeThread(args); got != thread || !resumed {
+		t.Fatalf("resume thread = %q, resumed = %v, want %q and true", got, resumed, thread)
 	}
-	for _, ambiguous := range [][]string{
-		{"codex", "resume", "--last", thread},
-		{"codex", "resume", thread, "--cd=/another-checkout"},
-		{"codex", "resume", "--profile", thread},
-		{"another-program", "resume", thread},
+	for _, test := range []struct {
+		args          []string
+		resumed       bool
+		allowReported bool
+	}{
+		{[]string{"codex", "resume"}, true, true},
+		{[]string{"codex", "resume", "--last", thread}, true, true},
+		{[]string{"codex", "resume", thread, "--cd=/another-checkout"}, true, false},
+		{[]string{"codex", "resume", "-C/another-checkout", thread}, true, false},
+		{[]string{"codex", "resume", "--remote", "unix:///example", thread}, true, false},
+		{[]string{"codex", "resume", "--profile", thread}, true, true},
+		{[]string{"another-program", "resume", thread}, false, false},
 	} {
-		if got := codexResumeThread(ambiguous); got != "" {
-			t.Fatalf("picked a thread from %v", ambiguous)
+		thread, resumed, allowReported := codexResumeThread(test.args)
+		if thread != "" || resumed != test.resumed || allowReported != test.allowReported {
+			t.Fatalf("resume %v = %q, %v, %v", test.args, thread, resumed, allowReported)
 		}
 	}
 	input := `{"type":"session_meta","payload":{"id":"` + thread + `","cwd":"/original"}}

@@ -1,0 +1,116 @@
+package main
+
+import (
+	"html"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestMentionedFilesUseTerminalOrderAndWorktreePaths(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"README.md", "docs/a b.md", "docs/guide.md", "src/main.go", "docs/sub/notes.md"} {
+		put(t, root, name)
+	}
+	put(t, filepath.Dir(root), "outside.md")
+	fileURL := func(relative, fragment string) string {
+		path := filepath.ToSlash(filepath.Join(root, relative))
+		if runtime.GOOS == "windows" {
+			path = "/" + path
+		}
+		return html.EscapeString((&url.URL{Scheme: "file", Path: path, Fragment: fragment}).String())
+	}
+	capture := strings.Join([]string{
+		`<div style="white-space: pre;">docs/guide.md:9 and src/main.go:4:2`,
+		"[Start here](README.md:12) and `docs/a b.md:17-21`",
+		`<a href="` + fileURL("docs/guide.md", "L9") + `">The guide</a>`,
+		`"sub/notes.md" then <div style="display: inline;">src/main.go</div>:14.`,
+		`<a href="` + fileURL("docs/a b.md", "L32-L35") + `">A different section</a>`,
+		`ignore <a href="https://example.com/README.md">README.md</a> .git/config missing.md:2 ../outside.md`,
+		`<a href="file://other-host` + filepath.ToSlash(filepath.Join(root, "README.md")) + `#L1">other host</a></div>`,
+	}, "\n")
+	cwd := filepath.Join(root, "docs")
+	inventory := []string{"README.md", "docs/a b.md", "docs/guide.md", "src/main.go", "docs/sub/notes.md", "missing.md", "../outside.md"}
+	want := []fileMention{
+		{Path: "docs/a b.md", Title: "A different section", StartLine: 32, EndLine: 35},
+		{Path: "src/main.go", StartLine: 14},
+		{Path: "docs/sub/notes.md"},
+		{Path: "docs/guide.md", Title: "The guide", StartLine: 9},
+		{Path: "docs/a b.md", StartLine: 17, EndLine: 21},
+		{Path: "README.md", Title: "Start here", StartLine: 12},
+		{Path: "src/main.go", StartLine: 4},
+	}
+	if got := mentionedFiles(root, cwd, terminalMentions(capture), inventory); !slices.Equal(got, want) {
+		t.Fatalf("mentions = %+v, want %+v", got, want)
+	}
+}
+
+func TestMentionsAcceptExplicitLinksToIgnoredWorktreeFiles(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"dist/movie.mp4", "dist/screenshot.png", "dist/capture (phone).png", "dist/demo (round (two)).mp4", ".git/config"} {
+		put(t, root, name)
+	}
+	outside := t.TempDir()
+	put(t, outside, "outside.png")
+	capture := strings.Join([]string{
+		"dist/screenshot.png",
+		`[outside](` + filepath.Join(outside, "outside.png") + `)`,
+		`[Git config](.git/config)`,
+		`<a href="dist/movie.mp4"><span>MP4</span> from live captures</a>`,
+		`<a href="dist/movie.mp4">Dist movie</a>`,
+		`[Phone capture](&lt;dist/capture (phone).png&gt;)`,
+		`[Round two demo](dist/demo (round (two)).mp4)`,
+	}, "\n")
+	want := []fileMention{
+		{Path: "dist/demo (round (two)).mp4", Title: "Round two demo", Linked: true},
+		{Path: "dist/capture (phone).png", Title: "Phone capture", Linked: true},
+		{Path: "dist/movie.mp4", Title: "Dist movie", Linked: true},
+	}
+	if got := mentionedFiles(root, root, terminalMentions(capture), nil); !slices.Equal(got, want) {
+		t.Fatalf("ignored references = %+v, want %+v", got, want)
+	}
+}
+
+func TestLinkedFileRestrictsSymlinksToWorktreeFiles(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	put(t, root, "image.png")
+	put(t, root, ".git/config")
+	put(t, outside, "image.png")
+	for name, target := range map[string]string{
+		"local.png":    filepath.Join(root, "image.png"),
+		"external.png": filepath.Join(outside, "image.png"),
+		"metadata":     filepath.Join(root, ".git", "config"),
+	} {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	if _, err := linkedFile(root, "local.png"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"external.png", "metadata"} {
+		if _, err := linkedFile(root, name); err == nil {
+			t.Fatalf("opened %s from a link", name)
+		}
+	}
+}
+
+func TestSearchMentionsFiltersAndPagesInRecencyOrder(t *testing.T) {
+	mentions := []fileMention{
+		{Path: "docs/release-a.md"},
+		{Path: "other.txt", Title: "Screen recording"},
+		{Path: "docs/release-z.md", StartLine: 30},
+		{Path: "release.md", StartLine: 10},
+	}
+	got, count := searchMentions(mentions, "rls", 1, 1)
+	if count != 3 || !slices.Equal(got, mentions[2:3]) {
+		t.Fatalf("mention page = %+v (%d)", got, count)
+	}
+	if got, count := searchMentions(mentions, "scrn rcrd", 5, 0); count != 1 || !slices.Equal(got, mentions[1:2]) {
+		t.Fatalf("title matches = %+v (%d)", got, count)
+	}
+}

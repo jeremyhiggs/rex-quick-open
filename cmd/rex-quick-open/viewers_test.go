@@ -42,7 +42,7 @@ func TestLeafReadOnlyFormats(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(root, test.file), test.data, 0644); err != nil {
 				t.Fatal(err)
 			}
-			choices, err := viewers(root, test.file)
+			choices, err := viewers(root, test.file, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -85,7 +85,7 @@ func TestSpecializedViewerCompatibility(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(root, test.file), test.data, 0644); err != nil {
 				t.Fatal(err)
 			}
-			choices, err := viewers(root, test.file)
+			choices, err := viewers(root, test.file, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -124,11 +124,11 @@ func TestSpecializedViewerLaunchArguments(t *testing.T) {
 		{"-- [世界].yaml", "jless", "jless", []string{"--yaml", "--"}},
 		{"-- [世界].tsv", "csvlens", "csvlens", []string{"--tab-separated", "--"}},
 		{"-- [世界].png", "icat", "kitten", []string{"icat", "--hold", "--transfer-mode=stream", "--stdin=no", "--engine=builtin", "--fit=both"}},
-		{"-- [世界].mp4", "timg", "timg", []string{"-V", "-pk", "--loops=1", "--"}},
+		{"-- [世界].mp4", "timg", "timg", []string{"-V", "-pk", "--upscale", "--center", "--loops=1", "--"}},
 	} {
 		t.Run(test.file, func(t *testing.T) {
 			put(t, root, test.file)
-			choices, err := viewers(root, test.file)
+			choices, err := viewers(root, test.file, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -140,7 +140,7 @@ func TestSpecializedViewerLaunchArguments(t *testing.T) {
 				if err := os.WriteFile(program, []byte("#!/bin/sh\nprintf '%s\\n' 'old icat'\n"), 0755); err != nil {
 					t.Fatal(err)
 				}
-				choices, err = viewers(root, test.file)
+				choices, err = viewers(root, test.file, false)
 				if err != nil || !slices.ContainsFunc(choices, func(v viewer) bool { return v.ID == "icat" && !v.Available && strings.Contains(v.Reason, "version") }) {
 					t.Fatal("old icat incorrectly offered")
 				}
@@ -149,7 +149,7 @@ func TestSpecializedViewerLaunchArguments(t *testing.T) {
 				if err := os.WriteFile(program, []byte("#!/bin/sh\nprintf '%s\\n' 'timg 1.5.3' 'Image decoding only'\n"), 0755); err != nil {
 					t.Fatal(err)
 				}
-				choices, err = viewers(root, test.file)
+				choices, err = viewers(root, test.file, false)
 				if err != nil || !slices.ContainsFunc(choices, func(v viewer) bool {
 					return v.ID == "timg" && !v.Available && strings.Contains(v.Reason, "video decoding")
 				}) {
@@ -171,7 +171,7 @@ printf '%s\0' "$@" > "$REX_QO_ARGS"
 				t.Fatal(err)
 			}
 			defer os.Remove(program)
-			if err := launchViewer(root, test.file, test.id); err != nil {
+			if err := launchViewer(root, test.file, test.id, false); err != nil {
 				t.Fatal(err)
 			}
 			data, err := os.ReadFile(argsFile)
@@ -207,6 +207,65 @@ func TestLeafPreviewCannotIdentifyAgentPane(t *testing.T) {
 	}
 }
 
+func TestLeafPathLauncherUsesIsolatedConfig(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix executable fixture")
+	}
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, tools := t.TempDir(), t.TempDir()
+	git(t, root, "init", "-q")
+	put(t, root, "notes.md")
+	leaf := filepath.Join(t.TempDir(), "leaf")
+	const fakeLeaf = `#!/bin/sh
+case "$1" in
+  --help) printf '%s\n' 'leaf [open] --type' ;;
+  version) printf '%s\n' 'leaf 0.22.2' ;;
+  open)
+    [ "$XDG_DATA_HOME/mise" != "$REX_QO_MISE_DATA" ] &&
+    [ "$XDG_DATA_HOME" = "$XDG_CONFIG_HOME" ] &&
+    [ -f "$XDG_CONFIG_HOME/leaf/config.toml" ] &&
+    [ -z "$REX_BLOCK" ] &&
+    printf '%s' "$4" > "$REX_QO_LEAF_RESULT"
+    ;;
+  *) exit 1 ;;
+esac
+`
+	const fakeLauncher = `#!/bin/sh
+[ "${MISE_CONFIG_DIR:-$XDG_CONFIG_HOME/mise}" = "$REX_QO_MISE_CONFIG" ] &&
+[ "${MISE_DATA_DIR:-$XDG_DATA_HOME/mise}" = "$REX_QO_MISE_DATA" ] &&
+exec "$REX_QO_LEAF" "$@"
+`
+	for path, data := range map[string]string{leaf: fakeLeaf, filepath.Join(tools, "leaf"): fakeLauncher} {
+		if err := os.WriteFile(path, []byte(data), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(gitPath, filepath.Join(tools, "git")); err != nil {
+		t.Fatal(err)
+	}
+	result := filepath.Join(t.TempDir(), "opened")
+	dataHome, configHome := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", tools)
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	t.Setenv("MISE_DATA_DIR", "")
+	t.Setenv("MISE_CONFIG_DIR", "")
+	t.Setenv("REX_QO_MISE_DATA", filepath.Join(dataHome, "mise"))
+	t.Setenv("REX_QO_MISE_CONFIG", filepath.Join(configHome, "mise"))
+	t.Setenv("REX_QO_LEAF", leaf)
+	t.Setenv("REX_QO_LEAF_RESULT", result)
+	t.Setenv("REX_BLOCK", "block:example")
+	if err := launchViewer(root, "notes.md", "leaf", false); err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := os.ReadFile(result); err != nil || string(opened) != filepath.Join(root, "notes.md") {
+		t.Fatalf("Leaf opened %q, error %v", opened, err)
+	}
+}
+
 func TestSlowLeafProbeDoesNotDisableKitty(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix executable fixture")
@@ -215,8 +274,10 @@ func TestSlowLeafProbeDoesNotDisableKitty(t *testing.T) {
 	git(t, root, "init", "-q")
 	put(t, root, "photo.png")
 	tools := t.TempDir()
+	probeFile := filepath.Join(tools, "leaf-probed")
+	t.Setenv("REX_QO_PROBE_FILE", probeFile)
 	for name, script := range map[string]string{
-		"leaf":   "#!/bin/sh\nexec /bin/sleep 10\n",
+		"leaf":   "#!/bin/sh\n: > \"$REX_QO_PROBE_FILE\"\nexec /bin/sleep 10\n",
 		"kitten": "#!/bin/sh\nprintf '%s\\n' '--hold --transfer-mode --stdin --engine --fit'\n",
 	} {
 		if err := os.WriteFile(filepath.Join(tools, name), []byte(script), 0755); err != nil {
@@ -224,9 +285,19 @@ func TestSlowLeafProbeDoesNotDisableKitty(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
-	choices, err := viewers(root, "photo.png")
+	choices, err := viewers(root, "photo.png", false)
 	if err != nil || !slices.ContainsFunc(choices, func(v viewer) bool { return v.ID == "icat" && v.Available }) {
 		t.Fatalf("Kitty unavailable after slow Leaf probe: %v, %v", choices, err)
+	}
+	if err := os.Remove(probeFile); err != nil {
+		t.Fatal(err)
+	}
+	menu, err := viewerMenu(root, "photo.png", false, "icat")
+	if err != nil || len(menu.Choices) != 1 || !menu.Choices[0].Available || menu.Choices[0].ID != "icat" {
+		t.Fatalf("requested Kitty preview = %+v, %v", menu, err)
+	}
+	if _, err := os.Stat(probeFile); !os.IsNotExist(err) {
+		t.Fatalf("requested Kitty preview ran an unrelated probe: %v", err)
 	}
 }
 
@@ -246,7 +317,7 @@ func TestLeafReadOnlyConfigWhenInstalled(t *testing.T) {
 	}
 	defer os.RemoveAll(config)
 	cmd := exec.CommandContext(ctx, exe, "config", "check")
-	cmd.Env = append(viewerEnvironment(os.Environ()), "XDG_CONFIG_HOME="+config, "XDG_DATA_HOME="+config)
+	cmd.Env = leafPreviewEnvironment(viewerEnvironment(os.Environ()), config)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("Leaf rejected read-only config: %v: %s", err, out)

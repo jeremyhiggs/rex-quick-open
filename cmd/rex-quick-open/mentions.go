@@ -1,0 +1,294 @@
+package main
+
+import (
+	"fmt"
+	"html"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+type fileMention struct {
+	Path      string `json:"path"`
+	Title     string `json:"title,omitempty"`
+	StartLine int    `json:"start_line,omitempty"`
+	EndLine   int    `json:"end_line,omitempty"`
+	Linked    bool   `json:"linked,omitempty"`
+}
+
+type mentionCandidate struct {
+	value, title string
+	explicit     bool
+}
+
+var terminalAnchor = regexp.MustCompile(`(?s)<a href="([^"]*)">(.*?)</a>`)
+var terminalTag = regexp.MustCompile(`<[^>]*>`)
+var markdownLinkStart = regexp.MustCompile(`\[([^\]\n]*)\]\(`)
+var referenceToken = regexp.MustCompile(`\x00([0-9]+)\x00|` + markdownLinkStart.String() + `|` +
+	"`([^`\n]+)`|" + `"([^"\n]+)"|'([^'\n]+)'|[^\s\x00` + "`" + `"']+`)
+var referenceLine = regexp.MustCompile(`(?i)(?:#L([0-9]+)(?:-L?([0-9]+))?|:([0-9]+)(?:-([0-9]+)|:[0-9]+)?)$`)
+
+func linkedFile(root, relative string) (string, error) {
+	if gitMetadataPath(relative) {
+		return "", fmt.Errorf("cannot preview Git metadata: %s", relative)
+	}
+	path, err := selectedFile(root, relative)
+	if err != nil {
+		return "", err
+	}
+	path, err = resolvePreviewPath(root, path)
+	if err != nil {
+		return "", err
+	}
+	if gitMetadataPath(path) {
+		return "", fmt.Errorf("cannot preview Git metadata: %s", relative)
+	}
+	return path, nil
+}
+
+func gitMetadataPath(path string) bool {
+	return slices.ContainsFunc(strings.Split(filepath.ToSlash(filepath.Clean(path)), "/"), func(component string) bool {
+		return strings.EqualFold(component, ".git")
+	})
+}
+
+func mentionedFiles(root, cwd string, candidates []mentionCandidate, files []string) []fileMention {
+	inventory := make(map[string]struct{}, len(files))
+	for _, name := range files {
+		if utf8.ValidString(name) {
+			inventory[name] = struct{}{}
+		}
+	}
+	bases := []string{root}
+	if cwd != root {
+		bases = []string{cwd, root}
+	}
+	available := make(map[string]bool)
+	match := func(value string, link bool) (string, bool) {
+		path := filepath.FromSlash(value)
+		absolute := filepath.IsAbs(path)
+		for _, base := range bases {
+			candidate := path
+			if !absolute {
+				candidate = filepath.Join(base, path)
+			}
+			relative, err := filepath.Rel(root, candidate)
+			if err == nil && filepath.IsLocal(relative) {
+				name := filepath.ToSlash(relative)
+				if _, listed := inventory[name]; listed {
+					return name, false
+				}
+				if link {
+					exists, checked := available[name]
+					if !checked {
+						_, err := linkedFile(root, name)
+						exists = err == nil
+						available[name] = exists
+					}
+					if exists {
+						return name, true
+					}
+				}
+			}
+			if absolute {
+				break
+			}
+		}
+		return "", false
+	}
+
+	host, _ := os.Hostname()
+	results := make([]fileMention, 0)
+	type location struct {
+		path       string
+		start, end int
+	}
+	seen := make(map[location]int)
+	for _, candidate := range slices.Backward(candidates) {
+		ref := resolveMention(candidate.value, host, func(path string) (string, bool) {
+			return match(path, candidate.explicit)
+		})
+		if ref.Path == "" {
+			continue
+		}
+		if title := strings.Join(strings.Fields(candidate.title), " "); title != candidate.value && title != ref.Path && title != filepath.Base(ref.Path) {
+			ref.Title = title
+		}
+		key := location{ref.Path, ref.StartLine, ref.EndLine}
+		if index, ok := seen[key]; ok {
+			if results[index].Title == "" {
+				results[index].Title = ref.Title
+			}
+			continue
+		}
+		if !ref.Linked {
+			if _, err := selectedFile(root, ref.Path); err != nil {
+				continue
+			}
+		}
+		seen[key] = len(results)
+		results = append(results, ref)
+	}
+	return results
+}
+
+func terminalMentions(capture string) []mentionCandidate {
+	capture = strings.ReplaceAll(capture, "\x00", " ")
+	var anchors []mentionCandidate
+	var marked strings.Builder
+	last := 0
+	for _, indices := range terminalAnchor.FindAllStringSubmatchIndex(capture, -1) {
+		marked.WriteString(capture[last:indices[0]])
+		marked.WriteString("\x00" + strconv.Itoa(len(anchors)) + "\x00")
+		anchors = append(anchors, mentionCandidate{
+			value:    html.UnescapeString(capture[indices[2]:indices[3]]),
+			title:    flatHTML(capture[indices[4]:indices[5]]),
+			explicit: true,
+		})
+		last = indices[1]
+	}
+	marked.WriteString(capture[last:])
+	text := flatHTML(marked.String())
+	var candidates []mentionCandidate
+	for {
+		token := referenceToken.FindStringSubmatchIndex(text)
+		if token == nil {
+			return candidates
+		}
+		end := token[1]
+		switch {
+		case token[2] >= 0:
+			index, err := strconv.Atoi(text[token[2]:token[3]])
+			if err == nil && index < len(anchors) {
+				candidates = append(candidates, anchors[index])
+			}
+		case token[4] >= 0:
+			if link, consumed := markdownMention(text[end:], text[token[4]:token[5]]); consumed > 0 {
+				candidates = append(candidates, link)
+				end += consumed
+			}
+		default:
+			value := text[token[0]:token[1]]
+			for i := 6; i < len(token); i += 2 {
+				if token[i] >= 0 {
+					value = text[token[i]:token[i+1]]
+					break
+				}
+			}
+			candidates = append(candidates, mentionCandidate{value: value})
+		}
+		text = text[end:]
+	}
+}
+
+func flatHTML(value string) string {
+	return html.UnescapeString(terminalTag.ReplaceAllString(value, ""))
+}
+
+func markdownMention(destination, title string) (mentionCandidate, int) {
+	value, consumed := markdownDestination(destination)
+	if consumed == 0 || value == "" {
+		return mentionCandidate{}, 0
+	}
+	return mentionCandidate{value: value, title: title, explicit: true}, consumed
+}
+
+func markdownDestination(text string) (string, int) {
+	if strings.HasPrefix(text, "<") {
+		end := strings.IndexAny(text, ">\r\n\x00")
+		if end > 0 && strings.HasPrefix(text[end:], ">)") {
+			return text[1:end], end + 2
+		}
+		return "", 0
+	}
+	depth := 0
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '\r', '\n', '\x00':
+			return "", 0
+		case '(':
+			depth++
+		case ')':
+			if depth == 0 {
+				return text[:i], i + 1
+			}
+			depth--
+		}
+	}
+	return "", 0
+}
+
+func resolveMention(value, host string, match func(string) (string, bool)) fileMention {
+	value = strings.TrimSpace(value)
+	cleaned := strings.TrimRight(strings.TrimLeft(value, "([{<"), ")]}>;,.!?")
+	if value != cleaned && !strings.Contains(value, "://") {
+		if path, linked := match(value); path != "" {
+			return fileMention{Path: path, Linked: linked}
+		}
+	}
+	value = cleaned
+	if strings.Contains(value, "://") {
+		uri, err := url.Parse(value)
+		if err != nil || !strings.EqualFold(uri.Scheme, "file") || uri.User != nil || uri.Port() != "" {
+			return fileMention{}
+		}
+		if name := uri.Hostname(); name != "" && !strings.EqualFold(name, "localhost") && !strings.EqualFold(name, host) {
+			return fileMention{}
+		}
+		value = uri.Path
+		// A Windows file URL includes a slash before the drive letter.
+		if len(value) >= 3 && value[0] == '/' && filepath.VolumeName(value[1:]) != "" {
+			value = value[1:]
+		}
+		if uri.Fragment != "" && referenceLine.MatchString("#"+uri.Fragment) {
+			value += "#" + uri.Fragment
+		}
+	}
+	if path, linked := match(value); path != "" {
+		return fileMention{Path: path, Linked: linked}
+	}
+	groups := referenceLine.FindStringSubmatch(value)
+	if groups == nil {
+		return fileMention{}
+	}
+	first, last := groups[1], groups[2]
+	if first == "" {
+		first, last = groups[3], groups[4]
+	}
+	start, err := strconv.Atoi(first)
+	if err != nil || start < 1 {
+		return fileMention{}
+	}
+	var end int
+	if last != "" {
+		end, err = strconv.Atoi(last)
+		if err != nil || end < start {
+			return fileMention{}
+		}
+	}
+	path, linked := match(strings.TrimSuffix(value, groups[0]))
+	return fileMention{Path: path, StartLine: start, EndLine: end, Linked: linked}
+}
+
+func searchMentions(mentions []fileMention, query string, limit, offset int) ([]fileMention, int) {
+	results := make([]fileMention, 0, min(limit, len(mentions)))
+	match := pathMatcher(query)
+	count := 0
+	for _, mention := range mentions {
+		if _, ok := match(mention.Path); !ok {
+			if _, titleMatch := match(mention.Title); !titleMatch || mention.Title == "" {
+				continue
+			}
+		}
+		if count >= offset && len(results) < limit {
+			results = append(results, mention)
+		}
+		count++
+	}
+	return results, count
+}

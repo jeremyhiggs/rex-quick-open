@@ -22,6 +22,9 @@ var version string
 //go:embed skills/rex-quick-open/SKILL.md
 var skill []byte
 
+//go:embed third-party-licenses.txt
+var thirdPartyLicenses string
+
 func showSkill(args []string, output io.Writer) error {
 	if len(args) > 1 || (len(args) == 1 && args[0] != "show") {
 		return errors.New("usage: rex-quick-open skill [show]")
@@ -76,49 +79,55 @@ func run(args []string) error {
 		}
 		_, err = os.Stdout.Write(data)
 		return err
-	case "search":
-		if len(args) != 3 {
-			return errors.New("usage: search QUERY LIMIT (NUL-delimited inventory on stdin)")
+	case "search", "search-mentioned":
+		if len(args) != 3 && len(args) != 4 {
+			return errors.New("usage: search QUERY LIMIT [OFFSET] (NUL-delimited inventory on stdin)")
 		}
 		limit, err := strconv.Atoi(args[2])
-		if err != nil || limit < 1 || limit > pickerLimit {
+		if err != nil || limit < 1 {
 			return errors.New("invalid search limit")
+		}
+		offset := 0
+		if len(args) == 4 {
+			offset, err = strconv.Atoi(args[3])
+			if err != nil || offset < 0 {
+				return errors.New("invalid search offset")
+			}
 		}
 		data, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			return err
 		}
-		results, count := search(paths(data), args[1], limit)
+		if args[0] == "search-mentioned" {
+			var mentioned []fileMention
+			if err := json.Unmarshal(data, &mentioned); err != nil {
+				return err
+			}
+			matches, count := searchMentions(mentioned, args[1], limit, offset)
+			return jsonOut(map[string]any{"matches": matches, "count": count})
+		}
+		results, count := search(paths(data), args[1], limit, offset)
 		return jsonOut(map[string]any{"matches": results, "count": count})
-	case "viewers":
-		if len(args) != 3 {
-			return errors.New("usage: viewers ROOT FILE")
+	case "mentions":
+		if len(args) != 3 && len(args) != 4 {
+			return errors.New("usage: mentions ROOT CWD [CODEX_THREAD] (Rex terminal capture on stdin)")
 		}
-		vs, err := viewers(args[1], args[2])
+		data, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			return err
 		}
-		return jsonOut(vs)
-	case "preview":
-		if len(args) != 4 {
-			return errors.New("usage: preview ROOT FILE VIEWER")
-		}
-		return launchViewer(args[1], args[2], args[3])
-	case "file-path", "reveal":
-		if len(args) != 3 {
-			return errors.New("usage: file-path|reveal ROOT FILE")
-		}
-		var path string
-		var err error
-		if args[0] == "reveal" {
-			path, err = revealFile(ctx, args[1], args[2])
-		} else {
-			path, err = inventoryFile(args[1], args[2])
-		}
+		inventory, err := listAllFiles(ctx, args[1])
 		if err != nil {
 			return err
 		}
-		return jsonOut(map[string]string{"path": path})
+		candidates := terminalMentions(string(data))
+		if len(args) == 4 {
+			candidates = append(candidates, codexMentionLinks(args[3])...)
+		}
+		return jsonOut(mentionedFiles(args[1], args[2], candidates, paths(inventory)))
+	case "file-path", "preview-path", "viewers", "viewer-menu", "preview", "reveal",
+		"linked-path", "linked-viewers", "linked-viewer-menu", "linked-preview", "linked-reveal":
+		return runFileCommand(ctx, args)
 	case "clipboard":
 		if len(args) != 2 {
 			return errors.New("usage: clipboard PATH")
@@ -133,8 +142,11 @@ func run(args []string) error {
 	case "version", "--version", "-v":
 		fmt.Printf("rex-quick-open %s\n", strings.TrimSpace(version))
 		return nil
+	case "--licenses":
+		_, err := fmt.Print(thirdPartyLicenses)
+		return err
 	case "help", "--help", "-h":
-		fmt.Println("rex-quick-open [open] [--server HOST] [--session ID] [--block ID] [--query TEXT] [--path FILE] [--viewer ID | --action finder|copy-path]\nrex-quick-open register [--config PATH]\nrex-quick-open skill [show]\nrex-quick-open --version")
+		fmt.Println("rex-quick-open [open] [--server HOST] [--session ID] [--block ID] [--query TEXT] [--path FILE] [--viewer ID | --action finder|copy-path] [--start-line N [--end-line N]]\nrex-quick-open register [--config PATH]\nrex-quick-open skill [show]\nrex-quick-open --version\nrex-quick-open --licenses")
 		return nil
 	default:
 		if strings.HasPrefix(args[0], "-") {
@@ -142,6 +154,56 @@ func run(args []string) error {
 		}
 		return fmt.Errorf("unknown command %q; see --help", args[0])
 	}
+}
+
+func runFileCommand(ctx context.Context, args []string) error {
+	operation, linked := strings.CutPrefix(args[0], "linked-")
+	want, usage := 3, operation+" ROOT FILE"
+	switch operation {
+	case "preview":
+		want++
+		usage += " VIEWER"
+	case "viewer-menu":
+		usage += " [VIEWER]"
+		if len(args) == 4 {
+			want++
+		}
+	}
+	if len(args) != want {
+		if linked && operation != "viewer-menu" {
+			return fmt.Errorf("invalid arguments for %s", args[0])
+		}
+		return fmt.Errorf("usage: %s", usage)
+	}
+	root, relative := args[1], args[2]
+	var path string
+	var value any
+	var err error
+	switch operation {
+	case "viewer-menu":
+		var requested string
+		if len(args) == 4 {
+			requested = args[3]
+		}
+		value, err = viewerMenu(root, relative, linked, requested)
+	case "viewers":
+		value, err = viewers(root, relative, linked)
+	case "preview":
+		return launchViewer(root, relative, args[3], linked)
+	case "reveal":
+		path, err = revealFile(ctx, root, relative, linked)
+	case "preview-path":
+		path, err = previewPath(root, relative)
+	default:
+		path, err = resolveFile(root, relative, linked)
+	}
+	if err != nil {
+		return err
+	}
+	if value == nil {
+		value = map[string]string{"path": path}
+	}
+	return jsonOut(value)
 }
 
 func invoke(args []string) error {
@@ -153,6 +215,8 @@ func invoke(args []string) error {
 	path := f.String("path", "", "worktree-relative path")
 	viewer := f.String("viewer", "", "viewer ID")
 	action := f.String("action", "", "file action: finder or copy-path")
+	startLine := f.Int("start-line", 0, "first line in the selection metadata")
+	endLine := f.Int("end-line", 0, "last line in the selection metadata")
 	rex := f.String("rex", "rex", "Rex CLI path")
 	if err := f.Parse(args); err != nil {
 		return err
@@ -165,6 +229,9 @@ func invoke(args []string) error {
 	}
 	if *action != "" && (*viewer != "" || *path == "" || (*action != "finder" && *action != "copy-path")) {
 		return errors.New("--action finder|copy-path requires --path and excludes --viewer")
+	}
+	if (*startLine != 0 || *endLine != 0) && (*action != "" || (*path != "" && *viewer != "") || *startLine < 1 || (*endLine != 0 && *endLine < *startLine)) {
+		return errors.New("a line range requires a picker and a positive start line with an optional end line at or after it")
 	}
 	argv := []string{"--autostart=false", "--timeout", "360s"}
 	if *server != "" {
@@ -182,11 +249,13 @@ func invoke(args []string) error {
 		requested = "path"
 	}
 	data, err := json.Marshal(struct {
-		Query  string `json:"query,omitempty"`
-		Path   string `json:"path,omitempty"`
-		Viewer string `json:"viewer,omitempty"`
-		Action string `json:"action,omitempty"`
-	}{*query, *path, *viewer, requested})
+		Query     string `json:"query,omitempty"`
+		Path      string `json:"path,omitempty"`
+		Viewer    string `json:"viewer,omitempty"`
+		Action    string `json:"action,omitempty"`
+		StartLine int    `json:"start_line,omitempty"`
+		EndLine   int    `json:"end_line,omitempty"`
+	}{*query, *path, *viewer, requested, *startLine, *endLine})
 	if err != nil {
 		return err
 	}

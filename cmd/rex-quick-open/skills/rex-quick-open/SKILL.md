@@ -1,6 +1,6 @@
 ---
 name: rex-quick-open
-description: Find and preview files in local or remote Git worktrees in read-only Rex panes. Use for code, Markdown, structured data, documents, images, and video.
+description: Find and preview files in local or remote Git worktrees in read-only Rex panes. Use for code, documents, and media.
 ---
 
 # Quick Open File in Rex
@@ -22,8 +22,7 @@ for a remote checkout. Do not pass `--viewer` with `--action`.
 Pass paths as individual arguments. Do not type shell commands into the
 originating terminal. Quick Open opens a read-only preview to its right and
 reuses that position on later opens. If the pane is not in a Git worktree,
-change to one before retrying. On iOS, turn on Remote Control for Quick Open
-to switch to the preview.
+change to one before retrying. On iOS, Remote Control lets Quick Open switch to an explicitly requested viewer.
 
 Use Leaf Reader 0.21.0 or newer for Markdown, documents, PDFs, images, SQLite,
 supported 3D models, and text. CSV, TSV, and Excalidraw open as read-only text.
@@ -31,22 +30,31 @@ Use `jless` for JSON/JSONL/YAML and `csvlens` for CSV/TSV.
 Use `icat` for images and video-enabled `timg` for silent video.
 Do not install missing viewers automatically.
 
+Run `rex do quick_open_mentioned_file -s SESSION -b BLOCK` to list paths and
+file links from that pane. The newest links come first.
+
 ## Set up a remote host
+
+Quick Open 0.3.0 requires Rex Server 1.1.0 or later. Rex Server 1.1.0 previews
+with Lua block support also work, starting with preview 2.
 
 Check the target host, checkout, pane, and registered actions:
 
 ```sh
 rex hosts check --json
+rex --autostart=false -S HOST server status --json
 rex --autostart=false -S HOST ls --json
 rex --autostart=false -S HOST block ls -s SESSION --json
 rex --autostart=false -S HOST actions --json
 ```
 
-If Rex lists both `quick_open_file` and `quick_open_backend`, reuse a
-binary that meets the request. If not, ask before you install, register, or
+Check that Rex lists `quick_open_file` and `quick_open_backend`.
+Run `rex --autostart=false -S HOST block types` to check for
+`com.github.jeremyhiggs.quick-open.picker`. Reuse an installed binary
+that meets the request. If not, ask before you install, register, or
 upgrade on that host. If you only need to register it, run `register` on the
 installed binary. Verify the release tag the user wants (for example,
-`gh release view v0.2.0 --repo jeremyhiggs/rex-quick-open`).
+`gh release view v0.3.0 --repo jeremyhiggs/rex-quick-open`).
 Ask before you use a build that has no release yet.
 
 ### Install with mise
@@ -54,11 +62,11 @@ Ask before you use a build that has no release yet.
 Run on the checkout host:
 
 ```sh
-rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise use -g github:jeremyhiggs/rex-quick-open@0.2.0
+rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise use -g github:jeremyhiggs/rex-quick-open@0.3.0
 rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise x -- rex-quick-open register
 ```
 
-Replace `0.2.0` with the authorized version. For private releases, the target
+Replace `0.3.0` with the authorized version. For private releases, the target
 host needs repository read access. Do not forward a client's token into a Rex
 terminal or its environment. If diagnostics are necessary, add
 `--keep-open --json` to the install command and capture the returned block.
@@ -84,8 +92,8 @@ Pick `rex-quick-open-{darwin,linux,windows}-{amd64,arm64}`. On Windows, add
 For Linux AMD64, create a local download directory first. Then run:
 
 ```sh
-gh release download v0.2.0 --repo jeremyhiggs/rex-quick-open --pattern rex-quick-open-linux-amd64 --pattern SHA256SUMS --dir DOWNLOAD_DIR
-gh release verify-asset v0.2.0 DOWNLOAD_DIR/rex-quick-open-linux-amd64 --repo jeremyhiggs/rex-quick-open
+gh release download v0.3.0 --repo jeremyhiggs/rex-quick-open --pattern rex-quick-open-linux-amd64 --pattern SHA256SUMS --dir DOWNLOAD_DIR
+gh release verify-asset v0.3.0 DOWNLOAD_DIR/rex-quick-open-linux-amd64 --repo jeremyhiggs/rex-quick-open
 rex --autostart=false -S HOST cp -s SESSION DOWNLOAD_DIR/rex-quick-open-linux-amd64 :REMOTE_BIN_DIR/rex-quick-open
 rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- chmod +x REMOTE_BIN_DIR/rex-quick-open
 rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- REMOTE_BIN_DIR/rex-quick-open register

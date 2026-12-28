@@ -23,6 +23,18 @@ func git(t testing.TB, dir string, args ...string) {
 	}
 }
 
+func TestSearchUsesSmartCase(t *testing.T) {
+	files := []string{"src/Needle.go", "src/needle.go"}
+	results, count := search(files, "Ndle", 2, 0)
+	if count != 1 || len(results) != 1 || results[0].Path != files[0] {
+		t.Fatalf("search returned %v (%d), want only %q", results, count, files[0])
+	}
+	_, count = search(files, "ndle", 2, 0)
+	if count != 2 {
+		t.Fatalf("lowercase search found %d matches, want both", count)
+	}
+}
+
 func TestBatInvocationWhenInstalled(t *testing.T) {
 	if _, err := exec.LookPath("bat"); err != nil {
 		if _, err := exec.LookPath("batcat"); err != nil {
@@ -32,7 +44,7 @@ func TestBatInvocationWhenInstalled(t *testing.T) {
 	root := t.TempDir()
 	git(t, root, "init", "-q")
 	put(t, root, "hello [world].md")
-	choices, err := viewers(root, "hello [world].md")
+	choices, err := viewers(root, "hello [world].md", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +74,7 @@ func TestDiscovery(t *testing.T) {
 	git(t, dir, "init", "-q")
 	put(t, dir, "tracked file.md")
 	put(t, dir, "sub/你好 [x].txt")
+	put(t, dir, "untracked-last.md")
 	git(t, dir, "add", "--", "tracked file.md")
 	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("ignored/\n"), 0644); err != nil {
 		t.Fatal(err)
@@ -82,14 +95,14 @@ func TestDiscovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(paths(other), []string{".gitignore", "sub/你好 [x].txt"}) {
+	if !reflect.DeepEqual(paths(other), []string{".gitignore", "sub/你好 [x].txt", "untracked-last.md"}) {
 		t.Fatalf("other = %q", paths(other))
 	}
 	all, err := discoverAll(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := paths(all); !slices.Equal(got, []string{".gitignore", "sub/你好 [x].txt", "tracked file.md"}) {
+	if got := paths(all); !slices.Equal(got, []string{".gitignore", "sub/你好 [x].txt", "tracked file.md", "untracked-last.md"}) {
 		t.Fatalf("combined discovery = %q", got)
 	}
 }
@@ -118,26 +131,51 @@ func TestWorktreeMissingGit(t *testing.T) {
 }
 
 func TestSearchRanksFilenameAndLimits(t *testing.T) {
-	results, count := search([]string{"readme/source.txt", "src/README.md", "src/readme.txt", "src/README.md", "other.go"}, "rdme", 1)
+	results, count := search([]string{"readme/source.txt", "src/README.md", "src/readme.txt", "src/README.md", "other.go"}, "rdme", 1, 0)
 	if count != 3 || len(results) != 1 || results[0].Path != "src/README.md" {
 		t.Fatalf("got %+v (%d)", results, count)
 	}
 }
 
-func TestSearchPrefersContiguousUnicodeAndLaterMatches(t *testing.T) {
-	for _, tc := range []struct{ query, contiguous, scattered string }{
-		{"abc", "axabc", "abxc"},
-		{"你好", "zzzzz你好", "你x好"},
+func TestSearchPagePreservesGlobalRanking(t *testing.T) {
+	files := []string{"other.go", "readme/source.txt", "src/readme.txt", "src/README.md", "src/README.md"}
+	full, total := search(files, "rdme", len(files), 0)
+	page, count := search(files, "rdme", 1, 2)
+	if total != 3 || count != total || !slices.Equal(page, full[2:]) {
+		t.Fatalf("offset page = %v (%d), full results = %v (%d)", page, count, full, total)
+	}
+	page, count = search(files, "rdme", 1, len(files))
+	if len(page) != 0 || count != total {
+		t.Fatalf("page past end = %v (%d), want no rows and %d matches", page, count, total)
+	}
+}
+
+func TestSearchOrderedInventoryKeepsRankingAndCounts(t *testing.T) {
+	ordered := []string{"", "bad-\xff.md", "src/a.md", "src/a.md", "src/z.md"}
+	unordered := []string{"src/z.md", "src/a.md", "bad-\xff.md", "", "src/a.md"}
+	for _, query := range []string{"", "md"} {
+		results, count := search(ordered, query, 1, 1)
+		want, total := search(unordered, query, 1, 1)
+		if count != 2 || count != total || !slices.Equal(results, want) {
+			t.Fatalf("ordered search %q = %v (%d), unordered = %v (%d)", query, results, count, want, total)
+		}
+	}
+}
+
+func TestSearchRanksWithFZF(t *testing.T) {
+	for _, tc := range []struct{ query, better, worse string }{
+		{"abc", "abxc", "axabc"},
+		{"你好", "你好.md", "你x好.md"},
 	} {
-		results, count := search([]string{tc.scattered, tc.contiguous}, tc.query, 2)
-		if count != 2 || results[0].Path != tc.contiguous {
+		results, count := search([]string{tc.worse, tc.better}, tc.query, 2, 0)
+		if count != 2 || results[0].Path != tc.better {
 			t.Fatalf("search %q: got %+v", tc.query, results)
 		}
 	}
 }
 
 func TestSearchDoesNotAlterInvalidUTF8Paths(t *testing.T) {
-	results, count := search([]string{"bad-\xff.txt", "bad-�.txt"}, "bad", 10)
+	results, count := search([]string{"bad-\xff.txt", "bad-�.txt"}, "bad", 10, 0)
 	if count != 1 || len(results) != 1 || results[0].Path != "bad-�.txt" {
 		t.Fatalf("search returned altered filename: %+v (%d)", results, count)
 	}
@@ -172,7 +210,7 @@ func TestViewersRejectIgnoredAndPreserveSpecialPaths(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("ignored.md\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	vs, err := viewers(root, name)
+	vs, err := viewers(root, name, false)
 	if err != nil || len(vs) != 3 {
 		t.Fatalf("viewers: %v %v", vs, err)
 	}
@@ -181,11 +219,11 @@ func TestViewersRejectIgnoredAndPreserveSpecialPaths(t *testing.T) {
 			t.Fatalf("unsafe argv: %q", v.command)
 		}
 	}
-	if _, err := viewers(root, "ignored.md"); err == nil {
+	if _, err := viewers(root, "ignored.md", false); err == nil {
 		t.Fatal("ignored path accepted")
 	}
 	git(t, root, "add", "-f", "--", "ignored.md") // Keep tracked files in view, even if Git ignores them.
-	if _, err := viewers(root, "ignored.md"); err != nil {
+	if _, err := viewers(root, "ignored.md", false); err != nil {
 		t.Fatal(err)
 	}
 }

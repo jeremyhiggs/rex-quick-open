@@ -9,11 +9,11 @@ import (
 	"strings"
 )
 
-func revealFile(ctx context.Context, root, relative string) (string, error) {
+func revealFile(ctx context.Context, root, relative string, linked bool) (string, error) {
 	if runtime.GOOS != "darwin" {
 		return "", errors.New("revealing files in Finder requires macOS")
 	}
-	path, err := inventoryFile(root, relative)
+	path, err := resolveFile(root, relative, linked)
 	if err != nil {
 		return "", err
 	}

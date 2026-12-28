@@ -1,11 +1,14 @@
--- Native Rex prompts, with the inventory stored in the server's Lua VM.
 return function(config)
 	local helper = assert(config.helper, "Quick Open requires the installed helper path")
 	local rex_cli = config.rex or "rex"
 	local env = config.path and { PATH = config.path } or nil
 	local terminal = "com.superlogical.terminal"
-	local limit = 1998
+	local picker = "com.github.jeremyhiggs.quick-open.picker"
+	local file_viewer = "com.superlogical.viewer.file"
+	local file_browser = "com.superlogical.fs.browser"
 	local cache, previews, refreshing = {}, {}, {}
+	local pickers = {}
+	local video_panes = {}
 	local generation = 0
 	local timed_out = "Quick Open host request timed out"
 
@@ -31,20 +34,27 @@ return function(config)
 		return prefix .. path
 	end
 
-	local function command(argv, stdin, deadline)
+	local function command_result(argv, stdin, deadline)
 		local timeout = deadline and deadline - os.time() or 25
 		if timeout <= 0 then
-			error(timed_out, 0)
+			return nil, timed_out
 		end
 		table.insert(argv, 1, helper)
-		local result = checked(rex.exec(argv, { stdin = stdin, timeout = timeout, text = false, env = env }))
+		local result, err = rex.exec(argv, { stdin = stdin, timeout = timeout, text = false, env = env })
+		if not result then
+			return nil, err or "Quick Open helper failed"
+		end
 		if result.timed_out then
-			error(timed_out, 0)
+			return nil, timed_out
 		end
 		if not result.ok then
-			error(result.stderr ~= "" and result.stderr or "Quick Open helper failed", 0)
+			return nil, result.stderr ~= "" and result.stderr or "Quick Open helper failed"
 		end
 		return result.stdout
+	end
+
+	local function command(argv, stdin, deadline)
+		return checked(command_result(argv, stdin, deadline))
 	end
 
 	local function decode(argv, stdin, deadline)
@@ -52,13 +62,12 @@ return function(config)
 	end
 
 	local function scan(root, kind, deadline)
-		return command({ "scan", root, kind }, nil, deadline)
+		return command_result({ "scan", root, kind }, nil, deadline)
 	end
 
-	local function snapshot(root, tracked, other, revision)
-		local files = tracked .. (other or "")
+	local function snapshot(root, files, complete, revision)
 		local _, count = files:gsub("%z", "")
-		local item = { files = files, count = count, complete = other ~= nil, revision = revision or 0 }
+		local item = { files = files, count = count, complete = complete, revision = revision or 0 }
 		cache[root] = item
 		return item
 	end
@@ -69,17 +78,17 @@ return function(config)
 		refreshing[root] = marker
 		-- Run ls-files once for both kinds of files. This gives Git the full
 		-- helper timeout without running past the backend's time limit.
-		local ok, files = pcall(scan, root, "all", deadline)
+		local files, err = scan(root, "all", deadline)
 		if refreshing[root] == marker then
 			refreshing[root] = nil
 		end
-		if not ok then
-			error(files, 0)
+		if not files then
+			return nil, err
 		end
 		-- A successful scan is useful until a newer scan actually completes.
 		-- Do not discard it just because another refresh is pending or failed.
 		if not cache[root] or cache[root].revision < marker.revision then
-			return snapshot(root, files, "", marker.revision)
+			return snapshot(root, files, true, marker.revision)
 		end
 		return cache[root]
 	end
@@ -103,7 +112,7 @@ return function(config)
 	end
 
 	-- The short-lived child invokes a separate server action. It updates the
-	-- same in-memory cache even while the native picker is awaiting an answer.
+	-- same in-memory cache while the picker stays responsive.
 	local function start_refresh(root)
 		if active_refresh(root) then
 			return true
@@ -140,120 +149,287 @@ return function(config)
 	end
 
 	local function refresh_for_request(root, deadline)
-		local ok, item = pcall(refresh, root, deadline)
-		if not ok then
-			if item == timed_out and deadline then
+		local item, err = refresh(root, deadline)
+		if not item then
+			if err == timed_out and deadline then
 				if start_refresh(root) then
 					error("Refresh continues in the background; reopen Quick Open when ready", 0)
 				end
 				error("Refresh timed out and could not restart; retry Quick Open", 0)
 			end
-			error(item, 0)
+			error(err, 0)
 		end
 		return item
 	end
 
-	local function backend(ctx, args)
-		if ctx.server then
-			error("Quick Open backend must run on the checkout's host", 0)
+	local function terminal_location(session, origin)
+		local process =
+			checked(rex.call(terminal .. ".process", { session_id = session, block_id = origin, args = {} }))
+		local foreground = process.foreground
+		local codex_pid = foreground and foreground.name == "codex" and foreground.pid or nil
+		if foreground and foreground.cwd then
+			return { cwd = foreground.cwd }, codex_pid
 		end
-		local root = args.root
-		-- Rex's cross-server reply expires after ten seconds. Reserve time for
-		-- transport and process termination; detached refreshes have no such RPC deadline.
-		local deadline = args.cross_host and os.time() + 6 or nil
-		if args.operation == "registration" then
-			return { config_file = config.config_file, helper = helper }
-		elseif args.operation == "prepare" then
-			local location = decode(
-				args.login_pid and { "root", "--login-pid", tostring(args.login_pid) } or { "root", args.cwd },
-				nil,
-				deadline
-			)
-			if location.not_worktree then
-				return location
-			end
-			root = checked(location.root, "Cannot determine Git worktree")
-			if not cache[root] then
-				local ok, tracked = pcall(scan, root, "tracked", deadline)
-				if not ok and tracked ~= timed_out then
-					error(tracked, 0)
-				end
-				if not ok then
-					tracked = ""
-				end
-				local other
-				if ok and tracked == "" then
-					local other_ok, discovered = pcall(scan, root, "untracked", deadline)
-					if not other_ok and discovered ~= timed_out then
-						error(discovered, 0)
+		if foreground and foreground.path == "/usr/bin/login" and foreground.user_id == 0 then
+			return { login_pid = foreground.pid }
+		end
+		local child = process.child
+		if
+			child
+			and child.cwd
+			and (not foreground or not foreground.user_id or foreground.user_id == child.user_id)
+		then
+			return { cwd = child.cwd }, codex_pid
+		end
+		error("Cannot determine the originating pane's working directory", 0)
+	end
+
+	local function local_host(session, origin)
+		local info = rex.session.describe_block({ session_id = session, block_id = origin })
+		local status = rex.call("server.status", {})
+		if info and info.block and status and info.block.host_id == status.host_id then
+			return status.host_id, info.block
+		end
+		error("Quick Open needs a terminal on the checkout host", 0)
+	end
+
+	local function has_flavor(host, flavor)
+		local catalog = rex.call("block_creator.list", {})
+		for _, creator in ipairs(catalog and catalog.creators or {}) do
+			if creator.host_id == host and not creator.availability then
+				for _, item in ipairs(creator.flavors or {}) do
+					if item.flavor == flavor then
+						return true
 					end
-					other = other_ok and discovered or nil
-				end
-				-- Another picker may have filled the cache while this one waited.
-				if not cache[root] then
-					snapshot(root, tracked, other)
 				end
 			end
-			start_refresh(root)
-			return { root = root, count = cache[root].count }
-		elseif args.operation == "refresh" then
-			local item = refresh_for_request(root, deadline)
-			return { root = root, count = item.count }
-		elseif args.operation == "search" then
-			local item = checked(cache[root], "Reopen Quick Open to reload this checkout")
-			local query = args.query or ""
-			if query ~= "" and (not item.complete or active_refresh(root)) then
-				item = refresh_for_request(root, deadline)
+		end
+		return false
+	end
+
+	local function worktree(args, deadline)
+		return decode(
+			args.login_pid and { "root", "--login-pid", tostring(args.login_pid) } or { "root", args.cwd },
+			nil,
+			deadline
+		)
+	end
+
+	local function prepare(args, deadline)
+		local location = worktree(args, deadline)
+		if location.not_worktree then
+			return location
+		end
+		local root = checked(location.root, "Cannot determine Git worktree")
+		if not cache[root] then
+			local tracked, err = scan(root, "tracked", deadline)
+			if not tracked and err ~= timed_out then
+				error(err, 0)
 			end
-			local result = decode({ "search", query, tostring(args.limit or limit) }, item.files, deadline)
-			result.partial = not item.complete or active_refresh(root)
+			local other
+			if tracked == "" then
+				other, err = scan(root, "untracked", deadline)
+				if not other and err ~= timed_out then
+					error(err, 0)
+				end
+			end
+			-- Another picker may have filled the cache while this one waited.
+			if not cache[root] then
+				snapshot(root, (tracked or "") .. (other or ""), other ~= nil)
+			end
+		end
+		start_refresh(root)
+		return { root = root, count = cache[root].count }
+	end
+
+	local function capture_output(session, origin)
+		local function read(method, args)
+			return checked(
+				rex.call(terminal .. "." .. method, { session_id = session, block_id = origin, args = args })
+			)
+		end
+		local capture = read("format", { format = "html", trim = true, unwrap = true, max_bytes = 240 * 1024 })
+		local parts, offset = { capture.content }, #capture.content
+		if capture.id then
+			local chunk
+			repeat
+				chunk = read("blob_read", { id = capture.id, offset = offset, max_bytes = 240 * 1024 })
+				if chunk.data == "" and not chunk.eof then
+					error("Rex could not finish reading the terminal output", 0)
+				end
+				parts[#parts + 1] = chunk.data
+				offset = offset + #chunk.data
+			until chunk.eof
+		end
+		return table.concat(parts)
+	end
+
+	local function codex_thread(session, origin, pid)
+		if not pid then
+			return
+		end
+		local resumed = rex.call(terminal .. ".program_resume_records", {
+			session_id = session,
+			block_id = origin,
+			args = {},
+		})
+		for _, record in ipairs(resumed and resumed.records or {}) do
+			if record.program == "codex" and record.owner and record.owner.pid == pid then
+				local command = record.reported_command or record.command
+				if command and command[2] == "resume" and command[3] then
+					return command[3]
+				end
+			end
+		end
+	end
+
+	local function prepare_mentions(args, location, codex_pid, deadline)
+		local result = worktree(location, deadline)
+		if not result.root then
 			return result
-		elseif args.operation == "viewers" then
-			return decode({ "viewers", root, args.path }, nil, deadline)
-		elseif args.operation == "path" then
-			return decode({ "file-path", root, args.path }, nil, deadline)
-		elseif args.operation == "launch" then
-			-- Check the viewer on the host before changing the pane layout.
-			local choices = decode({ "viewers", root, args.path }, nil, deadline)
-			local available = false
-			for _, item in ipairs(choices) do
-				if item.id == args.viewer and item.available then
-					available = true
-					break
+		end
+		local session, origin, id = args.session_id, args.block_id, args.picker_id
+		local output = capture_output(session, origin)
+		local helper_args = { "mentions", result.root, location.cwd or result.root }
+		local thread = codex_thread(session, origin, codex_pid)
+		if thread then
+			helper_args[#helper_args + 1] = thread
+		end
+		local references = command(helper_args, output, deadline)
+		local key = session .. ":" .. origin
+		local owner = pickers[key]
+		if
+			id
+			and (not owner or owner.id == id)
+			and rex.session.describe_block({ session_id = session, block_id = id })
+		then
+			owner = pickers[key] or { id = id }
+			if owner.id == id then
+				owner.references, owner.mention_root = references, result.root
+				pickers[key] = owner
+			end
+		end
+		return result, references
+	end
+
+	local function file_helper(operation, linked)
+		if not linked then
+			return operation
+		end
+		if operation == "file-path" or operation == "preview-path" then
+			return "linked-path"
+		end
+		return "linked-" .. operation
+	end
+
+	local function terminal_preview(root, path, viewer, deadline, linked)
+		local menu = decode({ file_helper("viewer-menu", linked), root, path, viewer }, nil, deadline)
+		if menu.preview_error then
+			error(menu.preview_error, 0)
+		end
+		for _, item in ipairs(menu.choices or {}) do
+			if item.available and (not viewer or viewer == item.id) then
+				local block = {
+					flavor = terminal .. ".shell",
+					label = preview_label(path),
+					options = {
+						command = { helper, file_helper("preview", linked), root, path, item.id },
+						cwd = root,
+						shell = "none",
+						env = env,
+						exit = { on_completion = true },
+					},
+				}
+				return block, item.id
+			end
+		end
+		error("Viewer is unavailable or incompatible", 0)
+	end
+
+	local function split(session, origin, block, full_width)
+		return rex.session.new_split({
+			session_id = session,
+			anchor_id = origin,
+			direction = full_width and "vertical" or "horizontal",
+			side = "after",
+			focus = true,
+			layout = { block = block },
+		})
+	end
+
+	local function graphics_viewer(viewer)
+		return viewer == "timg" or viewer == "icat"
+	end
+
+	local function focus_action(graphics)
+		return graphics and "pane.focus.down" or "pane.focus.right"
+	end
+
+	local function focus_client(client_id, action, session, origin, timeout)
+		return rex.call("client.perform", {
+			client_id = client_id,
+			action = action,
+			session_id = session,
+			block_id = origin,
+			timeout_ms = timeout,
+		})
+	end
+
+	local function supports(client, name)
+		for _, action in ipairs(client and client.actions or {}) do
+			if action.name == name then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function launch(args, deadline)
+		local origin, session, root, path = args.block_id, args.session_id, args.root, args.path
+		local host = local_host(session, origin)
+		local viewer = args.viewer
+		local current, native_error
+		if viewer == "rex" or not viewer then
+			local file = decode({ file_helper("preview-path", args.linked), root, path }, nil, deadline)
+			if has_flavor(host, file_viewer) then
+				local opened
+				opened, native_error = rex.call("session.open_items", {
+					session_id = session,
+					opener = origin,
+					direction = "horizontal",
+					with = file_viewer,
+					items = { { kind = "file", path = file.path } },
+				})
+				if opened and type(opened.block_id) == "string" then
+					current, viewer = opened.block_id, opened.flavor
+					rex.session.set_block_label({
+						session_id = session,
+						block_id = current,
+						label = preview_label(path),
+					})
 				end
 			end
-			if not available then
-				error("Viewer is unavailable or incompatible", 0)
+		end
+		if not current then
+			if viewer == "rex" then
+				error(native_error or "Rex built-in viewer is unavailable or incompatible", 0)
 			end
-			local origin = args.block_id
-			local session = args.session_id
-			checked(rex.session.describe_block({ session_id = session, block_id = origin }))
-			local key = session .. ":" .. origin
-			local old = previews[key]
-			if old and not rex.session.describe_block({ session_id = session, block_id = old }) then
-				old = nil
+			local block
+			block, viewer = terminal_preview(root, path, viewer, deadline, args.linked)
+			local full_width = args.mobile and graphics_viewer(viewer)
+			current = checked(split(session, origin, block, full_width)).block_ids[1]
+			if full_width then
+				rex.call("session.zoom_block", { session_id = session, block_id = current, zoom = true })
 			end
-			local options = {
-				command = { helper, "preview", root, args.path, args.viewer },
-				cwd = root,
-				shell = "none",
-				env = env,
-				exit = { on_completion = true },
-			}
-			-- Rex has no API to replace a terminal's running command. Create a
-			-- replacement beside the origin before closing the preview we own.
-			local opened = checked(rex.session.new_split({
-				session_id = session,
-				anchor_id = origin,
-				direction = "horizontal",
-				side = "after",
-				focus = true,
-				layout = {
-					block = { flavor = terminal .. ".shell", label = preview_label(args.path), options = options },
-				},
-			}))
-			previews[key] = opened.block_ids[1]
-			if old then
+		end
+		local key = session .. ":" .. origin
+		local old = previews[key]
+		previews[key] = current
+		if viewer == "timg" then
+			video_panes[current] = session
+		end
+		if old and old ~= current then
+			if rex.session.describe_block({ session_id = session, block_id = old }) then
 				local closed, err = rex.call("block.close", { session_id = session, block_id = old })
 				if not closed then
 					-- The old viewer can exit between describe and close.
@@ -263,7 +439,297 @@ return function(config)
 					end
 				end
 			end
-			return { block_id = previews[key], origin = origin, path = args.path, viewer = args.viewer }
+			video_panes[old] = nil
+		end
+		return { block_id = current, origin = origin, path = path, viewer = viewer }
+	end
+
+	local function close_video(ctx)
+		local session, block = ctx.session_id, ctx.block_id
+		if not session or not block or video_panes[block] ~= session then
+			return false
+		end
+		local closed = rex.call("block.close", { session_id = session, block_id = block })
+		if closed then
+			video_panes[block] = nil
+		end
+		return closed ~= nil and closed ~= false
+	end
+
+	rex.bind("escape", close_video)
+	rex.bind("q", close_video)
+
+	local function open_picker(args)
+		local session, origin = args.session_id, args.block_id
+		local host, anchor = local_host(session, origin)
+		local window = checked(anchor.window_id, "Quick Open needs a terminal in a window")
+		if not has_flavor(host, picker) then
+			error("Quick Open needs its Rex Lua block plugin. Run rex-quick-open register on the checkout host.", 0)
+		end
+		local block = {
+			flavor = picker,
+			label = args.mentioned and "Quick Open Mentioned File" or "Quick Open File",
+			options = {
+				session_id = session,
+				origin = origin,
+				query = args.query,
+				mentioned = args.mentioned,
+				path = args.path,
+				viewer = args.viewer,
+				start_line = args.start_line,
+				end_line = args.end_line,
+				mac_actions = args.mac_actions,
+				remote_copy = args.remote_copy and has_flavor(host, file_browser) or nil,
+				mobile = args.mobile,
+			},
+		}
+		local opened = checked(rex.session.new_layer({
+			session_id = session,
+			window_id = window,
+			bounds = { 0.10, 0.10, 0.80, 0.66 },
+			focus = true,
+			layout = { block = block },
+		}))
+		local key = session .. ":" .. origin
+		local previous = pickers[key]
+		local current = opened.block_ids[1]
+		if not previous or previous.id ~= current then
+			pickers[key] = { id = current }
+		end
+		pickers[key].mobile_client = args.mobile_client_id
+		if previous and previous.id ~= current then
+			rex.call("block.close", { session_id = session, block_id = previous.id })
+		end
+		return { block_id = current, origin = origin, window_id = window }
+	end
+
+	local function focus_picker_preview(args)
+		local session, origin, preview = args.session_id, args.block_id, args.preview_id
+		local key = session .. ":" .. origin
+		if not preview or previews[key] ~= preview then
+			return {}
+		end
+		local picker = pickers[key]
+		local client_id = picker and picker.id == args.picker_id and picker.mobile_client
+		local client = client_id and rex.call("client.inspect", { client_id = client_id })
+		local mobile = client and client.client and client.client.info and client.client.info.platform == "ios"
+		local zoom = args.mobile and graphics_viewer(args.viewer)
+		local action = focus_action(zoom)
+		if mobile and supports(client, action) then
+			focus_client(client_id, action, session, origin, 1500)
+		end
+		if previews[key] == preview then
+			if zoom then
+				rex.call("session.zoom_block", { session_id = session, block_id = preview, zoom = true })
+			else
+				rex.session.focus_block({ session_id = session, block_id = preview })
+			end
+		end
+		return {}
+	end
+
+	local function local_file_action(root, path, action, deadline, linked)
+		if action == "finder" then
+			return decode({ file_helper("reveal", linked), root, path }, nil, deadline)
+		elseif action == "copy-path" then
+			local file = decode({ file_helper("file-path", linked), root, path }, nil, deadline)
+			command({ "clipboard", file.path }, nil, deadline)
+			return file
+		end
+		error("Unknown file action", 0)
+	end
+
+	-- Wait for the File Browser's clipboard event before closing its block.
+	local copy_browser_selection = [[
+local sent = false
+local event = "com.superlogical.fs.clipboard_written"
+rex.on(event, function(_, item)
+  if item.block_id == rex.block_id then sent = true end
+end)
+local target = { session_id = rex.session_id, block_id = rex.block_id }
+target.method, target.args = "resize", { columns = 40, rows = 15 }
+local resized, err = rex.call("block.method", target)
+if not resized then error(err, 0) end
+target.method, target.args = nil, { path = rex.args.path }
+local copied
+for _ = 1, 8 do
+  copied, err = rex.call("com.superlogical.fs.copy_path", target)
+  if copied then break end
+  if not err or not err:find("user interface is not running", 1, true) then error(err, 0) end
+  rex.sleep(0.05)
+end
+if not copied then error(err, 0) end
+if not sent and not rex.wait(event, { block_id = rex.block_id }, 1) then
+  error("Rex did not send the clipboard update", 0)
+end
+rex.stop(0)
+]]
+
+	local function copy_remote_path(args, anchor, deadline)
+		local path = decode({ file_helper("file-path", args.linked), args.root, args.path }, nil, deadline)
+		local session = args.session_id
+		local endpoint = checked(primary_endpoint(), "Cannot connect to the checkout host's Rex server")
+		local payload = checked(rex.json.encode({ path = path.path }))
+		local browser = checked(rex.session.new_layer({
+			session_id = session,
+			window_id = anchor.window_id,
+			bounds = { 0.38, 0.38, 0.24, 0.24 },
+			focus = true,
+			layout = { block = { flavor = file_browser, label = "Copy path", options = { working_dir = args.root } } },
+		})).block_ids[1]
+		local target = { session_id = session, block_id = browser }
+		local copied, err = rex.exec({
+			rex_cli,
+			"--autostart=false",
+			"-S",
+			endpoint,
+			"--timeout",
+			"2s",
+			"do",
+			"-s",
+			session,
+			"-b",
+			browser,
+			"-e",
+			copy_browser_selection,
+			"--args",
+			payload,
+		}, { timeout = 4, env = env })
+		local closed, close_error = rex.call("block.close", target)
+		if not copied or not copied.ok then
+			error((copied and copied.stderr ~= "" and copied.stderr) or err or "Could not copy path", 0)
+		end
+		checked(closed, close_error)
+		return path
+	end
+
+	local function check_linked_file(args)
+		local owner = pickers[args.session_id .. ":" .. args.block_id]
+		if owner and owner.id == args.picker_id and owner.mention_root == args.root and owner.references then
+			for _, ref in ipairs(checked(rex.json.decode(owner.references))) do
+				if ref.linked and ref.path == args.path then
+					return
+				end
+			end
+		end
+		error("Reopen Quick Open Mentioned File to select this link", 0)
+	end
+
+	local function backend(ctx, args)
+		if ctx.server then
+			error("Quick Open backend must run on the checkout's host", 0)
+		end
+		if args.linked then
+			check_linked_file(args)
+		end
+		local root = args.root
+		-- Rex's cross-server reply expires after ten seconds. Reserve time for
+		-- transport and process termination; detached refreshes have no such RPC deadline.
+		local deadline = args.cross_host and os.time() + 6 or nil
+		if args.operation == "registration" then
+			return { config_file = config.config_file, helper = helper }
+		elseif args.operation == "worktree" then
+			return worktree(args, deadline)
+		elseif args.operation == "picker_open" then
+			return open_picker(args)
+		elseif args.operation == "picker_focus" then
+			return focus_picker_preview(args)
+		elseif args.operation == "picker_forget_mentions" then
+			local owner = pickers[args.session_id .. ":" .. args.block_id]
+			if owner and owner.id == args.picker_id then
+				owner.references, owner.mention_root = nil, nil
+			end
+			return {}
+		elseif args.operation == "picker_prepare" then
+			local host = local_host(args.session_id, args.block_id)
+			local location, codex_pid = terminal_location(args.session_id, args.block_id)
+			local result = args.mentioned and prepare_mentions(args, location, codex_pid, deadline)
+				or prepare(location, deadline)
+			result.host = host
+			return result
+		elseif args.operation == "refresh" then
+			local item = refresh_for_request(root, deadline)
+			return { root = root, count = item.count }
+		elseif args.operation == "picker_search" then
+			local query, limit, offset = args.query or "", tostring(args.limit), tostring(args.offset or 0)
+			if args.mentioned then
+				local session, origin = args.session_id, args.block_id
+				local owner = pickers[session .. ":" .. origin]
+				local references
+				if owner and owner.id == args.picker_id and owner.mention_root == root then
+					references = owner.references
+				end
+				if not references then
+					local_host(session, origin)
+					local prepared
+					local location, codex_pid = terminal_location(session, origin)
+					prepared, references = prepare_mentions(args, location, codex_pid, deadline)
+					if prepared.root ~= root then
+						error("Reopen Quick Open to load the current worktree", 0)
+					end
+				end
+				return decode({ "search-mentioned", query, limit, offset }, references, deadline)
+			end
+			-- The config VM can reload while Rex keeps the Lua block running.
+			if not cache[root] then
+				local prepared = prepare({ cwd = root }, deadline)
+				if prepared.root ~= root then
+					error("Reopen Quick Open to reload this checkout", 0)
+				end
+			end
+			local item = cache[root]
+			local pending = active_refresh(root)
+			if args.wait_for_refresh and pending then
+				return { refreshing = true }
+			end
+			local result = decode({ "search", query, limit, offset }, item.files, deadline)
+			result.partial = not item.complete or pending
+			result.refreshing = pending
+			return result
+		elseif args.operation == "picker_viewers" then
+			local host = local_host(args.session_id, args.block_id)
+			local mac_actions = args.mac_actions and config.platform == "darwin"
+			local copy_path = mac_actions or (args.remote_copy and has_flavor(host, file_browser))
+			local menu = decode({ file_helper("viewer-menu", args.linked), root, args.path }, nil, deadline)
+			if menu.preview_error and not copy_path then
+				error(menu.preview_error, 0)
+			end
+			local available, unavailable = {}, {}
+			if not menu.preview_error then
+				if has_flavor(host, file_viewer) then
+					available[1] = { id = "rex", title = "Rex built-in viewer" }
+				end
+				for _, choice in ipairs(menu.choices or {}) do
+					if choice.available then
+						available[#available + 1] = { id = choice.id, title = choice.title }
+					else
+						unavailable[#unavailable + 1] = { id = choice.id, title = choice.title, reason = choice.reason }
+					end
+				end
+			end
+			if mac_actions then
+				available[#available + 1] = { id = "finder", title = "Reveal in Finder", file_action = true }
+			end
+			if copy_path then
+				available[#available + 1] = { id = "copy-path", title = "Copy path", file_action = true }
+			end
+			for _, choice in ipairs(unavailable) do
+				available[#available + 1] = choice
+			end
+			return { choices = available, preview_error = menu.preview_error }
+		elseif args.operation == "picker_file_action" then
+			local host, anchor = local_host(args.session_id, args.block_id)
+			if args.remote_copy and args.file_action == "copy-path" and has_flavor(host, file_browser) then
+				return copy_remote_path(args, anchor, deadline)
+			end
+			if config.platform ~= "darwin" then
+				error("This file action needs a local Mac client", 0)
+			end
+			return local_file_action(root, args.path, args.file_action, deadline, args.linked)
+		elseif args.operation == "path" then
+			return decode({ "file-path", root, args.path }, nil, deadline)
+		elseif args.operation == "launch" or args.operation == "picker_launch" then
+			return launch(args, deadline)
 		end
 		error("Unknown Quick Open operation", 0)
 	end
@@ -278,9 +744,22 @@ return function(config)
 			cwd = "string?",
 			login_pid = "integer?",
 			query = "string?",
+			mentioned = "boolean?",
+			linked = "boolean?",
 			limit = "integer?",
+			offset = "integer?",
+			wait_for_refresh = "boolean?",
 			path = "string?",
 			viewer = "string?",
+			start_line = "integer?",
+			end_line = "integer?",
+			mac_actions = "boolean?",
+			remote_copy = "boolean?",
+			mobile = "boolean?",
+			mobile_client_id = "string?",
+			picker_id = "string?",
+			preview_id = "string?",
+			file_action = "string?",
 			session_id = "string?",
 			block_id = "string?",
 			cross_host = "boolean?",
@@ -299,13 +778,6 @@ return function(config)
 			error("Quick Open on " .. ctx.server .. ": " .. (err or "Install Quick Open on the checkout host"), 0)
 		end
 		return result.result
-	end
-
-	local function answer(value, reason, detail)
-		if value == nil and reason ~= "cancelled" then
-			error(detail or reason or "Rex prompt failed", 0)
-		end
-		return value
 	end
 
 	local function mac_client(ctx)
@@ -334,11 +806,10 @@ return function(config)
 			error("This file action needs a local Mac client", 0)
 		end
 		local selected
-		if action == "finder" then
-			if ctx.server then
-				error("Finder cannot reveal a file on another host", 0)
-			end
-			selected = decode({ "reveal", root, path })
+		if not ctx.server then
+			selected = local_file_action(root, path, action)
+		elseif action == "finder" then
+			error("Finder cannot reveal a file on another host", 0)
 		elseif action == "copy-path" then
 			selected = request(ctx, { operation = "path", root = root, path = path })
 			command({ "clipboard", selected.path })
@@ -348,206 +819,103 @@ return function(config)
 		return { action = action, path = selected.path }
 	end
 
-	local function back_to_palette(ctx)
-		-- A queued toggle can run while Rex is still dismissing the native
-		-- prompt. Reopen it on the same client after this action ends.
-		local endpoint
-		if ctx.server then
-			-- server.status follows the remote checkout. The child runs on
-			-- the local client host, so discover the bundled server there.
-			local identity = checked(rex.exec({ rex_cli, "--autostart=false", "whoami", "--json" }, {
-				timeout = 5,
-				env = { PATH = config.path, REX_SERVER = false },
-			}))
-			if not identity.ok then
-				error("Cannot find the local Rex server", 0)
-			end
-			endpoint = checked(rex.json.decode(identity.stdout)).endpoint
-		else
-			endpoint = primary_endpoint()
+	local function ios_action_client(ctx)
+		if not ctx.client_id or (ctx.origin ~= "palette" and ctx.origin ~= "key" and ctx.origin ~= "api") then
+			return
 		end
-		endpoint = checked(endpoint, "Cannot find the Rex server")
-		checked(rex.exec.start({
-			rex_cli,
-			"--autostart=false",
-			"-S",
-			endpoint,
-			"-C",
-			ctx.client_id,
-			"do",
-			"-e",
-			'rex.sleep(0.25); return rex.call("client.perform", {client_id=rex.client_id, action="client.palette.toggle"})',
-		}, { detach = true, stdout = false, stderr = false, timeout = 10 }))
+		local client = rex.call("client.inspect", { client_id = ctx.client_id })
+		local info = client and client.client and client.client.info
+		if info and info.platform == "ios" and (ctx.origin ~= "api" or info.kind == "app") then
+			return client
+		end
 	end
 
-	local function open(ctx, args)
-		if args.action and args.viewer then
-			error("Choose a viewer or a file action, not both", 0)
+	local function select_picker_window(ctx, mobile, session, origin)
+		if not supports(mobile, "session.select") then
+			return
+		end
+		local server = ctx.server and rex.server(ctx.server) or rex
+		local info = server.session.describe_block({ session_id = session, block_id = origin })
+		local window = info and info.block and info.block.window_id
+		if window then
+			-- Select the tab first so the client cannot put the old pane back in front.
+			rex.call("client.perform", {
+				client_id = ctx.client_id,
+				action = "session.select",
+				args = { session_id = session, window_id = window },
+				session_id = session,
+				block_id = origin,
+				timeout_ms = 1500,
+			})
+		end
+	end
+
+	local function open(ctx, args, mentioned)
+		if args.action and (not args.path or args.viewer) then
+			error("File actions require a path and exclude a viewer", 0)
 		end
 		local origin = assert(ctx.block_id, "Quick Open requires an active terminal pane")
 		local session = assert(ctx.session_id, "Quick Open requires a Rex session")
-		local interactive = ctx.client_id and (ctx.origin == "palette" or ctx.origin == "key")
-		local process =
-			checked(rex.call(terminal .. ".process", { session_id = session, block_id = origin, args = {} }))
-		local foreground = process.foreground
-		local cwd = foreground and foreground.cwd
-		local login_pid
-		if not cwd and foreground and foreground.path == "/usr/bin/login" and foreground.user_id == 0 then
-			login_pid = foreground.pid
-		end
-		if not cwd and not login_pid then
-			error("Cannot determine the originating pane's working directory", 0)
-		end
-		local prepared = request(ctx, { operation = "prepare", cwd = cwd, login_pid = login_pid })
-		if prepared.not_worktree then
-			if interactive then
-				local selected = answer(rex.ui.pick({
-					title = "Not a Git worktree",
-					items = {
-						{
-							id = "back",
-							title = "Back to command palette",
-							subtitle = "Change to a Git worktree and try again",
-						},
-					},
-				}))
-				if selected == "back" then
-					back_to_palette(ctx)
-				end
-				return
+		local mobile = ios_action_client(ctx)
+		if not args.path or not (args.viewer or args.action) then
+			select_picker_window(ctx, mobile, session, origin)
+			local opened = request(ctx, {
+				operation = "picker_open",
+				session_id = session,
+				block_id = origin,
+				query = args.query,
+				mentioned = mentioned,
+				path = args.path,
+				viewer = args.viewer,
+				start_line = args.start_line,
+				end_line = args.end_line,
+				mac_actions = not ctx.server and mac_client(ctx) or nil,
+				remote_copy = ctx.server and mac_client(ctx) or nil,
+				mobile = mobile and true or nil,
+				mobile_client_id = mobile and ctx.client_id or nil,
+			})
+			if supports(mobile, "client.keyboard.show") then
+				pcall(rex.client.queue, "client.keyboard.show")
 			end
+			return opened
+		end
+		local location = terminal_location(session, origin)
+		location.operation = "worktree"
+		local prepared = request(ctx, location)
+		if prepared.not_worktree then
 			error("Not a Git worktree. Change to a Git worktree in the originating pane and try again.", 0)
 		end
-		local root = prepared.root
-		local path, query = args.path, args.query
-		while true do
-			while not path do
-				local result = request(ctx, { operation = "search", root = root, query = query or "", limit = limit })
-				local items, by_id = {}, {}
-				for i, file in ipairs(result.matches or {}) do
-					local id = tostring(i)
-					items[#items + 1] = { id = id, title = file.title, subtitle = file.directory, icon = "document" }
-					by_id[id] = file.path
-				end
-				local title = "Quick Open File"
-				if result.count > #items then
-					title = string.format("%s — %d of %d files", title, #items, result.count)
-				end
-				if result.partial then
-					title = title .. " (refreshing)"
-				end
-				items[#items + 1] = { id = "refresh", title = "Refresh results", icon = "clock" }
-				if ctx.client_id then
-					table.insert(items, 1, { id = "back", title = "Back to command palette" })
-				end
-				local selected = answer(rex.ui.pick({
-					title = title,
-					placeholder = "Filter listed files or search all files",
-					confirm = "Search all files",
-					items = items,
-					allow_other = true,
-				}))
-				if selected == nil then
-					return
-				end
-				if type(selected) == "table" then
-					query = selected.text
-				elseif selected == "refresh" then
-					request(ctx, { operation = "refresh", root = root })
-				elseif selected == "back" then
-					back_to_palette(ctx)
-					return
-				else
-					path = by_id[selected]
-				end
+		if args.action then
+			return file_action(ctx, prepared.root, args.path, args.action)
+		end
+		local result = request(ctx, {
+			operation = "picker_launch",
+			root = prepared.root,
+			path = args.path,
+			viewer = args.viewer,
+			session_id = session,
+			block_id = origin,
+			mobile = mobile and true or nil,
+		})
+		local graphics = graphics_viewer(result.viewer)
+		local action = focus_action(graphics)
+		if supports(mobile, action) then
+			local focused, err = focus_client(ctx.client_id, action, session, origin)
+			if not focused then
+				error("Preview opened, but Rex could not switch to it: " .. (err or "Select the preview pane"), 0)
 			end
-			local viewer, action = args.viewer, args.action
-			if not viewer and not action then
-				local choices = request(ctx, { operation = "viewers", root = root, path = path })
-				local items, available = {}, {}
-				for _, item in ipairs(choices) do
-					items[#items + 1] = {
-						id = item.id,
-						title = item.title,
-						detail = not item.available and item.reason or nil,
-						icon = "document",
-					}
-					available[item.id] = item.available
-				end
-				table.insert(items, 1, {
-					id = "back",
-					title = "Back to files",
-					detail = #items == 0 and "No compatible viewers" or nil,
-				})
-				local mac = mac_client(ctx)
-				if mac then
-					table.insert(items, {
-						id = "finder",
-						title = "Reveal in Finder",
-						detail = ctx.server and "File is on another host" or nil,
-						icon = "folder",
-					})
-					available.finder = not ctx.server
-				end
-				table.insert(items, {
-					id = "copy-path",
-					title = "Copy path",
-					detail = not mac and "Clipboard access needs a local Mac" or nil,
-				})
-				available["copy-path"] = mac
-				while not viewer and not action do
-					local selected = answer(rex.ui.pick({ title = "Open with…", items = items }))
-					if selected == nil then
-						return
-					end
-					if selected == "back" then
-						path = nil
-						break
-					elseif available[selected] then
-						if selected == "finder" or selected == "copy-path" then
-							action = selected
-						else
-							viewer = selected
-						end
-					end
-				end
-			end
-			if action then
-				return file_action(ctx, root, path, action)
-			end
-			if viewer then
-				-- iOS keeps its own visible pane when a server split gains focus.
-				local client_focus = false
-				if interactive then
-					local client = rex.call("client.inspect", { client_id = ctx.client_id })
-					client_focus = client ~= nil and client.client.info.platform == "ios"
-				end
-				local result = request(ctx, {
-					operation = "launch",
-					root = root,
-					path = path,
-					viewer = viewer,
+			if graphics then
+				request(ctx, {
+					operation = "picker_focus",
 					session_id = session,
 					block_id = origin,
+					preview_id = result.block_id,
+					viewer = result.viewer,
+					mobile = true,
 				})
-				if client_focus then
-					local focused, err = rex.call("client.perform", {
-						client_id = ctx.client_id,
-						action = "pane.focus.right",
-						session_id = session,
-						block_id = origin,
-					})
-					if not focused then
-						error(
-							"Preview opened, but Rex could not switch to it: "
-								.. (err or "Select the preview pane manually"),
-							0
-						)
-					end
-				end
-				return result
 			end
 		end
+		return result
 	end
 
 	rex.action({
@@ -555,7 +923,25 @@ return function(config)
 		title = "Quick Open File",
 		category = "Files",
 		keywords = "find search git preview",
-		args = { query = "string?", path = "string?", viewer = "string?", action = "string?" },
+		args = {
+			query = "string?",
+			path = "string?",
+			viewer = "string?",
+			action = "string?",
+			start_line = "integer?",
+			end_line = "integer?",
+		},
 		run = open,
+	})
+
+	rex.action({
+		name = "quick_open_mentioned_file",
+		title = "Quick Open Mentioned File",
+		category = "Files",
+		keywords = "find search links references terminal output agent preview",
+		args = { query = "string?", viewer = "string?" },
+		run = function(ctx, args)
+			return open(ctx, args, true)
+		end,
 	})
 end

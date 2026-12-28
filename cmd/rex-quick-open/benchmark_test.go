@@ -5,18 +5,37 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
 
-func BenchmarkSearch100K(b *testing.B) {
-	files := make([]string, 100000)
-	for i := range files {
-		files[i] = fmt.Sprintf("src/package-%04d/component-%06d.go", i%1000, i)
-	}
-	b.ResetTimer()
-	for b.Loop() {
-		search(files, "comp845", pickerLimit)
+func BenchmarkPicker(b *testing.B) {
+	for _, count := range []int{10000, 100000} {
+		files := make([]string, count)
+		for i := range files {
+			files[i] = fmt.Sprintf("src/package-%04d/component-%06d.go", i%1000, i)
+		}
+		slices.Sort(files)
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			for _, tc := range []struct {
+				name   string
+				query  string
+				offset int
+			}{
+				{"empty", "", 0},
+				{"short", "c", 0},
+				{"narrow", "comp845", 0},
+				{"path", "pkg74/component", 0},
+				{"next-page", "comp", 50},
+			} {
+				b.Run(tc.name, func(b *testing.B) {
+					for b.Loop() {
+						search(files, tc.query, 50, tc.offset)
+					}
+				})
+			}
+		})
 	}
 }
 

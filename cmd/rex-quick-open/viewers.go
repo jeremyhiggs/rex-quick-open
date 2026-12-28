@@ -75,7 +75,7 @@ var registry = []viewerSpec{
 		switch strings.ToLower(filepath.Ext(p)) {
 		case ".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi", ".wmv", ".mpeg", ".mpg", ".ogv", ".3gp", ".flv", ".mts", ".m2ts", ".vob":
 			// Play the video once with Kitty graphics.
-			return []string{"-V", "-pk", "--loops=1", "--", p}
+			return []string{"-V", "-pk", "--upscale", "--center", "--loops=1", "--", p}
 		}
 		return nil
 	}},
@@ -208,11 +208,65 @@ func inventoryFile(root, relative string) (string, error) {
 	return p, nil
 }
 
-func viewers(root, relative string) ([]viewer, error) {
+func previewPath(root, relative string) (string, error) {
 	p, err := inventoryFile(root, relative)
+	if err != nil {
+		return "", err
+	}
+	return resolvePreviewPath(root, p)
+}
+
+func resolvePreviewPath(root, path string) (string, error) {
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	resolvedPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	relativeToRoot, err := filepath.Rel(resolvedRoot, resolvedPath)
+	if err != nil || !filepath.IsLocal(relativeToRoot) {
+		return "", fmt.Errorf("file resolves outside the worktree: %s", path)
+	}
+	return resolvedPath, nil
+}
+
+func resolveFile(root, relative string, linked bool) (string, error) {
+	if linked {
+		return linkedFile(root, relative)
+	}
+	return inventoryFile(root, relative)
+}
+
+func viewers(root, relative string, linked bool) ([]viewer, error) {
+	p, err := resolveFile(root, relative, linked)
 	if err != nil {
 		return nil, err
 	}
+	return viewersForPath(p, "")
+}
+
+type viewerMenuResult struct {
+	Choices      []viewer `json:"choices"`
+	PreviewError string   `json:"preview_error,omitempty"`
+}
+
+func viewerMenu(root, relative string, linked bool, requested string) (viewerMenuResult, error) {
+	path, err := resolveFile(root, relative, linked)
+	if err != nil {
+		return viewerMenuResult{}, err
+	}
+	if !linked {
+		if _, err := resolvePreviewPath(root, path); err != nil {
+			return viewerMenuResult{PreviewError: err.Error()}, nil
+		}
+	}
+	choices, err := viewersForPath(path, requested)
+	return viewerMenuResult{Choices: choices}, err
+}
+
+func viewersForPath(p, requested string) ([]viewer, error) {
 	f, err := os.Open(p)
 	if err != nil {
 		return nil, err
@@ -226,6 +280,9 @@ func viewers(root, relative string) ([]viewer, error) {
 	text := !bytes.ContainsRune(buf[:n], 0)
 	result := make([]viewer, 0, len(registry))
 	for _, spec := range registry {
+		if requested != "" && spec.id != requested {
+			continue
+		}
 		args := spec.args(p, text, buf[:n])
 		if args == nil {
 			continue
@@ -266,8 +323,17 @@ func viewers(root, relative string) ([]viewer, error) {
 	return result, nil
 }
 
-func launchViewer(root, relative, id string) error {
-	vs, err := viewers(root, relative)
+func launchViewer(root, relative, id string, linked bool) error {
+	p, err := resolveFile(root, relative, linked)
+	if err != nil {
+		return err
+	}
+	if !linked {
+		if _, err := resolvePreviewPath(root, p); err != nil {
+			return err
+		}
+	}
+	vs, err := viewersForPath(p, id)
 	if err != nil {
 		return err
 	}
@@ -296,7 +362,10 @@ func launchViewer(root, relative, id string) error {
 				return err
 			}
 			defer os.RemoveAll(config)
-			cmd.Env = append(leafEnvironment(cmd.Env), "XDG_CONFIG_HOME="+config, "XDG_DATA_HOME="+config)
+			cmd.Env = leafPreviewEnvironment(cmd.Env, config)
+		}
+		if id == "timg" || id == "icat" {
+			return showMedia(ctx, cmd, id == "timg")
 		}
 		return cmd.Run()
 	}
@@ -376,4 +445,34 @@ func leafEnvironment(env []string) []string {
 		}
 		return false
 	})
+}
+
+func leafPreviewEnvironment(env []string, config string) []string {
+	// Keep the shim's config and tools available while Leaf uses private XDG directories.
+	home := os.Getenv("MISE_TILDE_HOME")
+	if !filepath.IsAbs(home) {
+		home, _ = os.UserHomeDir()
+	}
+	dataHome := filepath.Join(home, ".local", "share")
+	if runtime.GOOS == "windows" {
+		dataHome = os.Getenv("LOCALAPPDATA")
+	}
+	env = leafEnvironment(env)
+	env = preserveMiseDir(env, "MISE_CONFIG_DIR", "XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	env = preserveMiseDir(env, "MISE_DATA_DIR", "XDG_DATA_HOME", dataHome)
+	return append(env, "XDG_CONFIG_HOME="+config, "XDG_DATA_HOME="+config)
+}
+
+func preserveMiseDir(env []string, miseKey, xdgKey, defaultHome string) []string {
+	if os.Getenv(miseKey) != "" {
+		return env
+	}
+	home := os.Getenv(xdgKey)
+	if !filepath.IsAbs(home) {
+		home = defaultHome
+	}
+	if filepath.IsAbs(home) {
+		return append(env, miseKey+"="+filepath.Join(home, "mise"))
+	}
+	return env
 }

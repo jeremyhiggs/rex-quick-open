@@ -1,0 +1,48 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestCodexMentionsReadOnlyLinksFromMatchingAssistantMessages(t *testing.T) {
+	const thread = "00000000-0000-7000-8000-000000000001"
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	dir := filepath.Join(home, "sessions", "2026", "12", "28")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"type":"session_meta","payload":{"id":"` + thread + `"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"See [the readme](README.md:10)."}]}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"[The ignored one](ignored.md)"}]}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","phase":"analysis","content":[{"type":"output_text","text":"[The ignored one](ignored.md)"}]}}
+{"type":"response_item","payload":{"type":"function_call_output","text":"[Tool output](ignored.md)"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"See [installation](<docs/Installation & setup.md:96>) and [Recording & screenshots](dist/demo (phone).mp4)."}]}}
+{"type":"response_item","payload":`
+	if err := os.WriteFile(filepath.Join(dir, "rollout-2026-12-28T12-00-00-"+thread+".jsonl"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	files := []string{"README.md", "docs/Installation & setup.md", "ignored.md"}
+	for _, name := range files {
+		put(t, root, name)
+	}
+	put(t, root, "dist/demo (phone).mp4")
+	links := append(terminalMentions("<div>README.md:10</div>"), codexMentionLinks(thread)...)
+	got := mentionedFiles(root, root, links, files)
+	want := []fileMention{
+		{Path: "dist/demo (phone).mp4", Title: "Recording & screenshots", Linked: true},
+		{Path: "docs/Installation & setup.md", Title: "installation", StartLine: 96},
+		{Path: "README.md", Title: "the readme", StartLine: 10},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Codex references = %+v, want %+v", got, want)
+	}
+	if links := readCodexMentionLinks(strings.NewReader(data), "other-thread"); len(links) != 0 {
+		t.Fatal("read links from a different Codex thread")
+	}
+}

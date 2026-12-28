@@ -42,6 +42,11 @@ func run(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	switch args[0] {
+	case "codex-context":
+		if len(args) != 2 {
+			return errors.New("usage: codex-context PID")
+		}
+		return jsonOut(resumedCodexContext(args[1]))
 	case "root":
 		var cwd string
 		if len(args) == 3 && args[1] == "--login-pid" {

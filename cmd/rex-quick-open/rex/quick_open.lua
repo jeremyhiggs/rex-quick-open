@@ -166,9 +166,12 @@ return function(config)
 		local process =
 			checked(rex.call(terminal .. ".process", { session_id = session, block_id = origin, args = {} }))
 		local foreground = process.foreground
-		local codex_pid = foreground and foreground.name == "codex" and foreground.pid or nil
+		local codex = foreground
+			and foreground.name == "codex"
+			and foreground.pid
+			and { pid = foreground.pid, needs_cwd = not foreground.cwd }
 		if foreground and foreground.cwd then
-			return { cwd = foreground.cwd }, codex_pid
+			return { cwd = foreground.cwd }, codex
 		end
 		if foreground and foreground.path == "/usr/bin/login" and foreground.user_id == 0 then
 			return { login_pid = foreground.pid }
@@ -179,9 +182,29 @@ return function(config)
 			and child.cwd
 			and (not foreground or not foreground.user_id or foreground.user_id == child.user_id)
 		then
-			return { cwd = child.cwd }, codex_pid
+			return { cwd = child.cwd }, codex
+		end
+		if codex then
+			return {}, codex
 		end
 		error("Cannot determine the originating pane's working directory", 0)
+	end
+
+	local function checkout_location(session, origin, deadline)
+		local location, codex = terminal_location(session, origin)
+		if codex and codex.needs_cwd then
+			local raw = command_result({ "codex-context", tostring(codex.pid) }, nil, deadline)
+			local context = raw and rex.json.decode(raw)
+			if context then
+				if context.resumed then
+					checked(context.cwd, "Cannot determine the resumed Codex checkout")
+				end
+				location.cwd = context.cwd or location.cwd
+				codex.thread = context.thread
+			end
+			checked(location.cwd, "Cannot determine the originating pane's working directory")
+		end
+		return location, codex
 	end
 
 	local function local_host(session, origin)
@@ -283,7 +306,7 @@ return function(config)
 		end
 	end
 
-	local function prepare_mentions(args, location, codex_pid, deadline)
+	local function prepare_mentions(args, location, codex, deadline)
 		local result = worktree(location, deadline)
 		if not result.root then
 			return result
@@ -291,7 +314,7 @@ return function(config)
 		local session, origin, id = args.session_id, args.block_id, args.picker_id
 		local output = capture_output(session, origin)
 		local helper_args = { "mentions", result.root, location.cwd or result.root }
-		local thread = codex_thread(session, origin, codex_pid)
+		local thread = codex and (codex.thread or codex_thread(session, origin, codex.pid))
 		if thread then
 			helper_args[#helper_args + 1] = thread
 		end
@@ -629,6 +652,11 @@ rex.stop(0)
 		if args.operation == "registration" then
 			return { config_file = config.config_file, helper = helper }
 		elseif args.operation == "worktree" then
+			if args.session_id and args.block_id then
+				local_host(args.session_id, args.block_id)
+				local location = checkout_location(args.session_id, args.block_id, deadline)
+				return worktree(location, deadline)
+			end
 			return worktree(args, deadline)
 		elseif args.operation == "picker_open" then
 			return open_picker(args)
@@ -642,8 +670,8 @@ rex.stop(0)
 			return {}
 		elseif args.operation == "picker_prepare" then
 			local host = local_host(args.session_id, args.block_id)
-			local location, codex_pid = terminal_location(args.session_id, args.block_id)
-			local result = args.mentioned and prepare_mentions(args, location, codex_pid, deadline)
+			local location, codex = checkout_location(args.session_id, args.block_id, deadline)
+			local result = args.mentioned and prepare_mentions(args, location, codex, deadline)
 				or prepare(location, deadline)
 			result.host = host
 			return result
@@ -662,8 +690,8 @@ rex.stop(0)
 				if not references then
 					local_host(session, origin)
 					local prepared
-					local location, codex_pid = terminal_location(session, origin)
-					prepared, references = prepare_mentions(args, location, codex_pid, deadline)
+					local location, codex = checkout_location(session, origin, deadline)
+					prepared, references = prepare_mentions(args, location, codex, deadline)
 					if prepared.root ~= root then
 						error("Reopen Quick Open to load the current worktree", 0)
 					end
@@ -879,7 +907,10 @@ rex.stop(0)
 			end
 			return opened
 		end
-		local location = terminal_location(session, origin)
+		local location, codex = terminal_location(session, origin)
+		if codex and codex.needs_cwd then
+			location.session_id, location.block_id = session, origin
+		end
 		location.operation = "worktree"
 		local prepared = request(ctx, location)
 		if prepared.not_worktree then

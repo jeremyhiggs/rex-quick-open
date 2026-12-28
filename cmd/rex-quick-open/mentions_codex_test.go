@@ -46,3 +46,34 @@ func TestCodexMentionsReadOnlyLinksFromMatchingAssistantMessages(t *testing.T) {
 		t.Fatal("read links from a different Codex thread")
 	}
 }
+
+func TestResumedCodexUsesLatestRecordedCheckout(t *testing.T) {
+	const thread = "00000000-0000-7000-8000-000000000001"
+	args := []string{"codex", "resume", "--sandbox", "workspace-write",
+		"--ask-for-approval", "on-request", "--no-alt-screen", thread}
+	if got := codexResumeThread(args); got != thread {
+		t.Fatalf("resume thread = %q, want %q", got, thread)
+	}
+	for _, ambiguous := range [][]string{
+		{"codex", "resume", "--last", thread},
+		{"codex", "resume", thread, "--cd=/another-checkout"},
+		{"codex", "resume", "--profile", thread},
+		{"another-program", "resume", thread},
+	} {
+		if got := codexResumeThread(ambiguous); got != "" {
+			t.Fatalf("picked a thread from %v", ambiguous)
+		}
+	}
+	input := `{"type":"session_meta","payload":{"id":"` + thread + `","cwd":"/original"}}
+{"type":"turn_context","payload":{"cwd":"/checkout/src"}}
+{"type":"turn_context","payload":{"cwd":"relative"}}
+{"type":"response_item","payload":{"cwd":"/unrelated"}}
+`
+	want := codexContext{Thread: thread, CWD: "/checkout/src"}
+	if got := readCodexContext(strings.NewReader(input), thread); got != want {
+		t.Fatalf("resume context = %+v, want %+v", got, want)
+	}
+	if got := readCodexContext(strings.NewReader(input), "another-thread"); got != (codexContext{}) {
+		t.Fatal("read the working directory from a different Codex thread")
+	}
+}

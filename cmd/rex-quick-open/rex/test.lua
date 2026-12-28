@@ -1,6 +1,7 @@
 -- Test Quick Open with a fake Rex API.
 local actions, launched, bindings = {}, {}, {}
 local root = "/worktree"
+local shell_home = "/shell-home"
 local files = "other.md\0src/main.go\0"
 local next_id = 0
 local options
@@ -21,6 +22,8 @@ local remote_control = true
 local foreground = { cwd = root }
 local terminal_child
 local login_roots = 0
+local resumed_thread = "00000000-0000-7000-8000-000000000001"
+local codex_context = { resumed = true, cwd = root, thread = resumed_thread }
 local catalog, native_request
 local outside_link, clipboard_path
 local video_zoom
@@ -58,7 +61,18 @@ rex = {
 					assert(argv[3] == "--login-pid" and argv[4] == "123")
 					login_roots = login_roots + 1
 				end
-				return response(no_worktree and { not_worktree = true } or { root = root })
+				return response((no_worktree or argv[3] == shell_home) and { not_worktree = true } or { root = root })
+			end
+			if operation == "codex-context" then
+				assert(argv[3] == "123")
+				return response(codex_context)
+			end
+			if operation == "mentions" then
+				assert(argv[3] == root and argv[4] == root and argv[5] == resumed_thread)
+				return response({ { path = "src/main.go", title = "Entry point" } })
+			end
+			if operation == "search-mentioned" then
+				return response({ matches = opts.stdin, count = #opts.stdin })
 			end
 			assert(not no_worktree, "must not search or scan outside a checkout")
 			if operation == "scan" then
@@ -186,6 +200,9 @@ rex = {
 		if method == "com.superlogical.terminal.process" then
 			assert(args.block_id == "origin")
 			return { foreground = foreground, child = terminal_child }
+		end
+		if method == "com.superlogical.terminal.format" then
+			return { content = "See src/main.go" }
 		end
 		if method == "server.status" then
 			return { host_id = "host", listeners = { { primary = true, endpoint = "unix:///sample/rex.sock" } } }
@@ -390,6 +407,38 @@ local resolved = actions.quick_open_file(ctx, { path = "src/main.go", action = "
 assert(resolved.path == "/remote" .. root .. "/src/main.go")
 foreground.user_id = 0
 assert(not pcall(actions.quick_open_file, ctx, { path = "src/main.go", action = "path" }))
+
+-- A resumed Codex process may hide its cwd while its parent shell stays at home.
+foreground = { name = "codex", pid = 123, user_id = 1000 }
+terminal_child = { cwd = shell_home, user_id = 1000 }
+local resumed = actions.quick_open_backend({}, {
+	operation = "picker_prepare",
+	mentioned = true,
+	session_id = ctx.session_id,
+	block_id = ctx.block_id,
+})
+assert(resumed.root == root, "a resumed Codex thread identifies the checkout when the parent shell is at home")
+local references = actions.quick_open_backend({}, {
+	operation = "picker_search",
+	mentioned = true,
+	root = root,
+	limit = 50,
+	session_id = ctx.session_id,
+	block_id = ctx.block_id,
+})
+assert(references.matches[1].title == "Entry point", "mentioned files come from the exact resumed thread")
+assert(
+	actions.quick_open_file(ctx, { path = "src/main.go", action = "path" }).path == "/remote" .. root .. "/src/main.go"
+)
+terminal_child.cwd = root
+codex_context = { resumed = true }
+local missing_thread, thread_error = pcall(actions.quick_open_backend, {}, {
+	operation = "picker_prepare",
+	mentioned = true,
+	session_id = ctx.session_id,
+	block_id = ctx.block_id,
+})
+assert(not missing_thread and thread_error:find("resumed Codex checkout", 1, true), "do not guess the checkout")
 terminal_child = nil
 foreground = { cwd = root }
 ctx.server = nil

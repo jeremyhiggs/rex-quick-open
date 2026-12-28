@@ -3,6 +3,22 @@
 We use [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) for these notes
 and [Semantic Versioning](https://semver.org/) for versions.
 
+## [0.3.0] - 2026-12-24
+
+### Changed
+
+- Replace the Quick Open palette picker with a floating Rex Lua block. Search the full worktree as you type and page through all matches.
+- Add Quick Open Mentioned File to filter and open paths from a terminal's output, newest first.
+- Highlight the selected row and show why compatible viewers are unavailable. The picker closes after opening a preview.
+- Request keyboard focus on supported iOS clients.
+- Press Left Arrow to go back from the viewer menu. Press Esc or Ctrl+Q to close the picker. The viewer menu also closes with `q`.
+- Require Rex Server 1.1.0 or later. The picker also supports 1.1.0 previews with Lua blocks, starting with preview 2. Registration installs the bundled Lua plugin and confirms Rex loads it.
+
+### Fixed
+
+- Resolve the worktree from the shell when Rex can't read the foreground program's directory.
+- Skip the Quick Open config block on Rex builds without the Lua plugin API.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added
@@ -24,5 +40,6 @@ and [Semantic Versioning](https://semver.org/) for versions.
 - Standalone CLI, explicit Rex registration without an active pane, and embedded agent instructions.
 - Version-pinned mise installation or verified standalone binaries for AMD64 and ARM64 macOS, Linux, and Windows.
 
+[0.3.0]: https://github.com/jeremyhiggs/rex-quick-open/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jeremyhiggs/rex-quick-open/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jeremyhiggs/rex-quick-open/releases/tag/v0.1.0

@@ -95,11 +95,15 @@ Turn on Dependabot alerts but turn off update PRs. Review and apply each update 
 
 ## Installation and registration
 
+Quick Open 0.3.0 requires **Rex Server 1.1.0 or later** on each host where
+you register it. Rex Server 1.1.0 previews with Lua block support also work,
+starting with preview 2.
+
 Use the [mise GitHub backend](https://mise.jdx.dev/dev-tools/backends/github.html)
 to manage a specific version. For Rex Quick Open:
 
 ```sh
-mise use -g github:jeremyhiggs/rex-quick-open@0.2.0
+mise use -g github:jeremyhiggs/rex-quick-open@0.3.0
 mise x -- rex-quick-open register
 ```
 
@@ -110,10 +114,13 @@ Do not add install scripts or Homebrew taps.
 
 The [register command](../cmd/rex-quick-open/register.go) must do the following:
 
+- Check that the Rex CLI and server support the requested version.
 - Reference the existing absolute executable path without copying it.
+- Install the bundled Lua module and add its `rex.plugin` declaration.
 - Check the proposed configuration before replacing it.
 - Preserve unrelated configuration. Replace only the tool's marked section.
 - Reload the configuration without restarting the application, where supported.
+- Confirm that Rex starts the picker after a live reload.
 - Work when repeated.
 
 For an upgrade, repeat both installation and registration commands with the new

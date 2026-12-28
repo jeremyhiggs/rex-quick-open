@@ -1,28 +1,38 @@
 # Rex Quick Open File
 
-Find and preview files in local or remote Git worktrees from the Rex command
-palette. Quick Open opens a read-only preview beside the originating terminal.
+Find files in local or remote Git worktrees with a custom Rex block.
+Quick Open opens a read-only preview beside the originating terminal.
 It needs no separate language runtime.
 
-[Watch the Quick Open File demo (MP4, 24 seconds)](docs/assets/quick-open-demo.mp4)
+[Watch the Quick Open demo (MP4)](docs/assets/quick-open-demo.mp4).
+The screenshots and videos render block captures from a live Rex session on Linux.
 
 ## Installation
 
-Install Git, Rex, and the viewers you want on the checkout host.
-Quick Open never installs other tools for you.
+Quick Open 0.3.0 requires **Rex Server 1.1.0 or later**. The picker also works
+with 1.1.0 previews that support Lua blocks, starting with preview 2. Keep
+Quick Open v0.2.0 if you use an older Rex server.
+
+Install Git and the viewers you want on the checkout host.
 
 ### Install with mise
 
-Replace `0.2.0` with the published version you want:
+Replace `VERSION` with a release that includes the picker block.
+You can also [build from source](#development-and-releases).
 
 ```sh
-mise use -g github:jeremyhiggs/rex-quick-open@0.2.0
+mise use -g github:jeremyhiggs/rex-quick-open@VERSION
 mise x -- rex-quick-open register
 ```
 
-Mise installs the binary. The separate `register` command adds the palette
-actions and reloads Rex. Repeat both commands with the new version to upgrade.
-For private releases, see [mise GitHub authentication](https://mise.jdx.dev/dev-tools/github-tokens).
+Mise installs the binary. The `register` command installs the picker block
+and reloads Rex. It checks the CLI and server versions before changing the
+config, then verifies that Rex loads the picker. Repeat both commands to upgrade.
+
+If you added a `quick-open-picker` declaration during testing, remove it
+before you run `register`.
+
+For a private repo, [set up a GitHub token for mise](https://mise.jdx.dev/dev-tools/github-tokens).
 
 ### Install without mise
 
@@ -48,11 +58,12 @@ ask you to let them run.
 ### Install on a remote Rex host
 
 Install and register Quick Open on the checkout host. If the desktop's Rex
-server provides the palette action, register Quick Open there too.
+server provides the palette action, register Quick Open there too. Both
+servers need Rex Server 1.1.0 or later.
 Use `rex hosts check` and `rex -S HOST ls --json` to identify `HOST` and `SESSION`:
 
 ```sh
-rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise use -g github:jeremyhiggs/rex-quick-open@0.2.0
+rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise use -g github:jeremyhiggs/rex-quick-open@VERSION
 rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise x -- rex-quick-open register
 ```
 
@@ -61,44 +72,71 @@ Verify the binary before copying it. See [remote host setup](cmd/rex-quick-open/
 
 ## Usage
 
-1. From a Git checkout, open the Rex command palette and select **Quick Open File**.
-2. Type a filename or partial path.
-3. Select a file and press Enter.
-4. Select a viewer from **Open with…** and press Enter.
-5. Quit the viewer to close the preview pane.
+From a Git checkout, run `rex-quick-open open` or invoke **Quick Open File**
+from the Rex command palette. The picker opens above the terminal in a floating pane.
+Type to search the entire index. Results update when the background scan finishes.
 
-On iOS, turn on **Remote Control** in Rex Settings → General to switch to the
-preview. Without it, Quick Open opens the pane but reports a navigation error.
+![File search with the selected match highlighted](docs/assets/quick-open-search.png)
 
-![Native Rex file picker showing matching filenames and paths](docs/assets/quick-open-search.png)
+Press Enter on a result to open its viewer menu. The picker selects Rex's
+built-in viewer when available. Choose a viewer with the arrow keys and press
+Enter. The picker disappears when the viewer opens. The menu shows why a
+compatible viewer is unavailable.
 
-Typing filters the initial list of up to 1,998 files. Rex cannot replace picker
-results live. Use **Search all files** to search the entire worktree or
-**Refresh results** to update the list.
-The title shows `(refreshing)` during discovery. Quick Open omits filenames
-that are not valid UTF-8.
+![Viewer menu with a selected viewer and an unavailable option](docs/assets/quick-open-viewers.png)
 
-![Viewer selection with available and unavailable viewers](docs/assets/quick-open-viewers.png)
-
-Use the first row to go back: **Back to files** or **Back to command palette**.
-Unavailable viewers show a reason. Selecting one returns to the menu because
-Rex does not support disabled rows.
-
-On Mac, choose **Reveal in Finder** to show the file in its folder. This works
-for local files. Choose **Copy path** to copy the full path, even for a remote
-checkout. These actions do not open a preview. Copy path needs a local Mac
-client; Rex has no clipboard write action for iOS.
-
-[Watch the Finder demo (MP4, 27 seconds)](docs/assets/quick-open-finder.mp4).
-
-![Reveal in Finder and Copy path in the Rex picker](docs/assets/quick-open-finder-action.png)
-
-![Finder selects server.go in its enclosing folder](docs/assets/quick-open-finder-result.png)
-
-![Read-only bat preview to the right of the original terminal](docs/assets/quick-open-preview.png)
+In Rex for Mac, **Copy path** copies the selected file's full path. Remote
+checkouts need Rex's File Browser to copy the path to your Mac from the menu.
+**Reveal in Finder** is available for local Mac checkouts.
+The Finder demo combines the current picker with earlier macOS footage.
+[Watch the Finder demo (MP4)](docs/assets/quick-open-finder.mp4),
+[see the selected action](docs/assets/quick-open-finder-action.png), or
+[see the Finder result](docs/assets/quick-open-finder-result.png).
 
 The preview title shows the worktree-relative path. Repeated opens from the
 same terminal reuse the preview position.
+
+![Read-only preview to the right of the original terminal](docs/assets/quick-open-preview.png)
+
+### Open a file mentioned in terminal output
+
+From the pane that shows the output, choose **Quick Open Mentioned File**
+in the Rex command palette. It lists worktree paths from that pane's output
+and scrollback, newest first. Type to filter with the same fuzzy matcher,
+then press Enter to choose a viewer. Ctrl+R reads the pane again.
+
+The picker reads visible paths and terminal file links. It shows link titles
+when available and searches both titles and paths. Explicit links can open
+files inside the worktree that Git ignores, such as generated screenshots.
+The picker keeps line numbers in the selection metadata. When Rex identifies
+the current Codex thread, the picker also reads links from its saved replies,
+including links that open in the Codex sidebar.
+
+Run `rex do quick_open_mentioned_file` to invoke the same action from the CLI.
+
+### Keyboard shortcuts
+
+| Key                 | File search                                          | Viewer menu                                           |
+| ------------------- | ---------------------------------------------------- | ----------------------------------------------------- |
+| Up / Down           | Move the selection                                   | Move the selection                                    |
+| Enter               | Open the viewer menu or start the configured preview | Run the selected action                               |
+| Left                | Move the cursor left                                 | Return to the search and keep the query and selection |
+| Right               | Move the cursor right                                | —                                                     |
+| Page Up / Page Down | Move to the previous or next page of results         | —                                                     |
+| Ctrl+R              | Refresh the file list                                | —                                                     |
+| Esc / Ctrl+Q        | Close the picker                                     | Close the picker                                      |
+| `q`                 | Type `q`                                             | Close the picker                                      |
+
+Rex's File Viewer uses Esc and `q` to close. Its File Browser uses Up and Down
+to select, Enter to open, and Page Up and Page Down to page. The File Browser
+uses Left to go up a level. Quick Open uses Left to return to the file search.
+
+File search reserves letters for the query. Ctrl+R refreshes the index while
+`r` stays available for typing. Ctrl+Q closes the picker from either screen on
+an iPad with an external keyboard that has no Esc key. It works without Rex's
+key bar.
+
+[Watch the keyboard shortcuts demo (MP4)](docs/assets/quick-open-shortcuts.mp4).
 
 ### Supported viewers
 
@@ -124,7 +162,11 @@ Leaf configuration.
 [Kitty icat](https://sw.kovidgoyal.net/kitty/kittens/icat/) uses the `kitten`
 executable. Press a key to close its image preview.
 [timg](https://github.com/hzeller/timg) plays video once, without audio.
-Press Ctrl-C to stop playback early.
+Use Rex's Close Pane command, Esc, or `q` to close a Quick Open video.
+Ctrl+C stops playback.
+
+On iPhone and iPad, Quick Open zooms `timg` and `icat` previews. On Linux and
+macOS hosts, these previews refit when the pane changes size.
 See also [jless](https://jless.io/) and [csvlens](https://github.com/YS-L/csvlens).
 
 ### Command line and agent skill
@@ -145,40 +187,52 @@ checkout. `--action finder` needs a local Mac checkout.
 The `skill` command prints [embedded agent instructions](cmd/rex-quick-open/skills/rex-quick-open/SKILL.md).
 You do not need to install the skill. Run `rex-quick-open --help` for all options.
 
+### Selection metadata
+
+Opening the picker returns its block ID. Read its last confirmed selection
+with `rex block call selection -b PICKER_BLOCK_ID -s SESSION`. The result
+is still available after the picker disappears, until you reopen Quick Open
+from that terminal.
+The result contains a Rex host ID, the worktree root, and the relative path.
+Add `--start-line N` and optionally `--end-line N` to the open command to
+include a one-based line range in the metadata. The selection method returns
+location metadata and grants no file permissions.
+
 ### Troubleshooting
 
 - **Not a Git worktree:** Change to a Git worktree and try again.
 - **Viewer unavailable:** Install the viewer on the checkout host. For an
   installed viewer, check its version and PATH. Run `rex-quick-open register`
   on that host to update the PATH that Quick Open uses.
-- **Missing or stale file:** Select **Refresh results**.
-- **Missing palette action:** Run `rex-quick-open register` on the Rex host.
-  For an alternate configuration, use `register --config PATH` and reload that server.
+- **Missing or stale file:** Press Ctrl+R in the picker.
+- **Missing picker block:** Run `rex-quick-open register` on the checkout host.
+  For an alternate configuration or a stopped server, use `register --config PATH`.
+  Reload that server after startup.
 
 ## Architecture and performance
 
 Quick Open searches tracked and non-ignored untracked files on the checkout
-host. It caches each worktree in memory, refreshes in the background, and ranks
-filename matches first. It validates each file and viewer before opening a preview.
+host. It caches a sorted inventory and refreshes it in the background.
+The picker uses fzf's Go matcher and ranks filename matches first. Lowercase
+queries ignore case. Queries with uppercase letters match case. Quick Open
+includes the matcher in its binary. Run `rex-quick-open --licenses` to read the
+third-party licenses. Quick Open skips paths with invalid UTF-8. It validates
+each file and viewer before preview.
 
-Measured on an Apple M3 Pro (Go 1.27.4), including SHA-256 Git fixtures:
+The picker waits 45 ms after typing to group key presses. It searches right
+away when it opens or you move to another page.
 
-| Operation                                     | Measurement |
-| --------------------------------------------- | ----------: |
-| Fuzzy search over 100,000 file paths          |  21.4 ms/op |
-| Git tracked index discovery (100,000 entries) |  17.4 ms/op |
-| Untracked discovery (10,000 files)            |  18.7 ms/op |
-| Rex cold prepare (100,001 tracked entries)    |      170 ms |
-| Rex warm prepare (same worktree)              |       30 ms |
-| Rex initial picker page (same worktree)       |      110 ms |
-| Rex selective query outside first page        |       30 ms |
-| Remote Linux cold prepare (small worktree)    |       60 ms |
-| Remote Linux selective query (small worktree) |       50 ms |
+Tests ran on Linux x86-64 with Rex Server 1.1.0-preview.3. The table shows the
+median time from key press to results. Each test sent one key nine times with
+a warm index.
 
-Rex timings include CLI and API overhead, not desktop rendering.
-The large fixture misses the 100 ms cold and 50 ms full warm opening targets.
-The first native picker page is the bottleneck. Large remote worktrees remain
-unbenchmarked. Run `mise run bench` to reproduce the Go benchmarks.
+| Input                  | 10,000 files before | 10,000 files after | 100,000 files before | 100,000 files after |
+| ---------------------- | ------------------: | -----------------: | -------------------: | ------------------: |
+| First search character |              167 ms |              88 ms |               201 ms |              109 ms |
+| Extend a search query  |              180 ms |              89 ms |               221 ms |              125 ms |
+| Page Down              |              167 ms |              59 ms |               221 ms |               87 ms |
+
+Run `mise run bench` to measure the Go matcher and Git discovery.
 
 ## Development and releases
 
@@ -194,15 +248,27 @@ to a stable location, then register it.
 On macOS, run `mise run capture:demo` to make new captures in a temporary Rex
 server and window. This task needs Rex, `bat`, and the signed Peekaboo app.
 Grant Peekaboo screen recording and Accessibility permissions.
+If the app bundles an older CLI, set `REX_CAPTURE_CLI` to a Rex 1.1 executable.
 For a live MP4, run `mise run capture:demo -- --video`. The video goes to
 `docs/assets/quick-open-demo.mp4`.
 The video mode uses macOS `screencapture` to record the test window and its
-palette as you type. It needs screen recording access for the recorder.
+picker block as you type. It needs screen recording access for the recorder.
 Keep the test window in front until the capture ends. FFmpeg trims the clip
 and crops out blank space. The default capture mode saves screenshots.
 Run `mise run capture:demo -- --finder` for the Finder video and screenshots.
 The task hides the sample Finder window's sidebar before recording. It crops
 the clip to the active test window and restores the sidebar before closing.
+
+On macOS, run `mise run capture:demo -- --mentioned` to record Quick Open
+Mentioned File in a Rex window. It saves the desktop recording and screenshots
+in `dist/mobile-focus/`.
+
+On Linux, run `mise run capture:mobile-focus` with Rex 1.1 and Google Chrome.
+The test checks both pickers and saves portrait and landscape block
+screenshots in `dist/mobile-focus/`. Add `-- --video` to record the live Rex
+block laid out in a 430 × 932 Chrome viewport. Video recording needs FFmpeg.
+The [Rex Block Capture skill](skills/rex-block-capture/SKILL.md) covers the
+capture workflow and includes the recorder for use in other Rex projects.
 
 To publish a release, update the version and add matching changelog notes.
 Merge the PR into `main`. See [how releases work](docs/release-and-installation.md).

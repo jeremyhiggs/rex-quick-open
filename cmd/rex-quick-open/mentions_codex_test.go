@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -75,5 +77,39 @@ func TestResumedCodexUsesLatestRecordedCheckout(t *testing.T) {
 	}
 	if got := readCodexContext(strings.NewReader(input), "another-thread"); got != (codexContext{}) {
 		t.Fatal("read the working directory from a different Codex thread")
+	}
+}
+
+func TestReportedCodexThreadMustMatchShellWorktree(t *testing.T) {
+	const thread = "00000000-0000-7000-8000-000000000002"
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	dir := filepath.Join(home, "sessions", "2026", "12", "28")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	checkout, other := t.TempDir(), t.TempDir()
+	git(t, checkout, "init", "-q")
+	git(t, other, "init", "-q")
+	subdir := filepath.Join(checkout, "docs")
+	if err := os.Mkdir(subdir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "rollout-2026-12-28T12-00-00-"+thread+".jsonl")
+	record, err := json.Marshal(map[string]any{
+		"type": "session_meta", "payload": map[string]string{"id": thread, "cwd": subdir},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, record, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if got := reportedCodexContext(ctx, thread, checkout); got != (codexContext{Thread: thread, CWD: subdir}) {
+		t.Fatalf("context in same worktree = %+v", got)
+	}
+	if got := reportedCodexContext(ctx, thread, other); got != (codexContext{}) {
+		t.Fatalf("accepted a context from a different worktree: %+v", got)
 	}
 }

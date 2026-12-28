@@ -43,10 +43,14 @@ func run(args []string) error {
 	defer cancel()
 	switch args[0] {
 	case "codex-context":
-		if len(args) != 2 {
-			return errors.New("usage: codex-context PID")
+		switch len(args) {
+		case 2:
+			return jsonOut(resumedCodexContext(ctx, args[1], "", ""))
+		case 4:
+			return jsonOut(resumedCodexContext(ctx, args[1], args[2], args[3]))
+		default:
+			return errors.New("usage: codex-context PID [THREAD SHELL_CWD]")
 		}
-		return jsonOut(resumedCodexContext(args[1]))
 	case "root":
 		var cwd string
 		if len(args) == 3 && args[1] == "--login-pid" {

@@ -190,17 +190,43 @@ return function(config)
 		error("Cannot determine the originating pane's working directory", 0)
 	end
 
+	local function codex_thread(session, origin, pid)
+		local resumed = rex.call(terminal .. ".program_resume_records", {
+			session_id = session,
+			block_id = origin,
+			args = {},
+		})
+		local thread
+		for _, record in ipairs(resumed and resumed.records or {}) do
+			if record.program == "codex" and record.owner and record.owner.pid == pid then
+				local command = record.reported_command or record.command
+				if command and command[2] == "resume" and command[3] then
+					if record.chosen then
+						return command[3], true
+					end
+					thread = thread or command[3]
+				end
+			end
+		end
+		return thread, false
+	end
+
 	local function checkout_location(session, origin, deadline)
 		local location, codex = terminal_location(session, origin)
 		if codex and codex.needs_cwd then
-			local raw = command_result({ "codex-context", tostring(codex.pid) }, nil, deadline)
+			local thread, chosen = codex_thread(session, origin, codex.pid)
+			local helper_args = { "codex-context", tostring(codex.pid) }
+			if chosen and location.cwd then
+				helper_args[3], helper_args[4] = thread, location.cwd
+			end
+			local raw = command_result(helper_args, nil, deadline)
 			local context = raw and rex.json.decode(raw)
 			if context then
 				if context.resumed then
 					checked(context.cwd, "Cannot determine the resumed Codex checkout")
 				end
 				location.cwd = context.cwd or location.cwd
-				codex.thread = context.thread
+				codex.thread = context.thread or thread
 			end
 			checked(location.cwd, "Cannot determine the originating pane's working directory")
 		end
@@ -285,25 +311,6 @@ return function(config)
 			until chunk.eof
 		end
 		return table.concat(parts)
-	end
-
-	local function codex_thread(session, origin, pid)
-		if not pid then
-			return
-		end
-		local resumed = rex.call(terminal .. ".program_resume_records", {
-			session_id = session,
-			block_id = origin,
-			args = {},
-		})
-		for _, record in ipairs(resumed and resumed.records or {}) do
-			if record.program == "codex" and record.owner and record.owner.pid == pid then
-				local command = record.reported_command or record.command
-				if command and command[2] == "resume" and command[3] then
-					return command[3]
-				end
-			end
-		end
 	end
 
 	local function prepare_mentions(args, location, codex, deadline)

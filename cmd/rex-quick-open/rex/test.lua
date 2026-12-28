@@ -24,6 +24,7 @@ local terminal_child
 local login_roots = 0
 local resumed_thread = "00000000-0000-7000-8000-000000000001"
 local codex_context = { resumed = true, cwd = root, thread = resumed_thread }
+local selected_resume = false
 local catalog, native_request
 local outside_link, clipboard_path
 local video_zoom
@@ -65,6 +66,9 @@ rex = {
 			end
 			if operation == "codex-context" then
 				assert(argv[3] == "123")
+				if argv[4] == resumed_thread and argv[5] == root then
+					return response({ resumed = true, cwd = root, thread = resumed_thread })
+				end
 				return response(codex_context)
 			end
 			if operation == "mentions" then
@@ -200,6 +204,18 @@ rex = {
 		if method == "com.superlogical.terminal.process" then
 			assert(args.block_id == "origin")
 			return { foreground = foreground, child = terminal_child }
+		end
+		if method == "com.superlogical.terminal.program_resume_records" then
+			return {
+				records = selected_resume and {
+					{
+						chosen = true,
+						program = "codex",
+						owner = { pid = 123 },
+						command = { "codex", "resume", resumed_thread },
+					},
+				} or {},
+			}
 		end
 		if method == "com.superlogical.terminal.format" then
 			return { content = "See src/main.go" }
@@ -411,34 +427,37 @@ assert(not pcall(actions.quick_open_file, ctx, { path = "src/main.go", action = 
 -- A resumed Codex process may hide its cwd while its parent shell stays at home.
 foreground = { name = "codex", pid = 123, user_id = 1000 }
 terminal_child = { cwd = shell_home, user_id = 1000 }
-local resumed = actions.quick_open_backend({}, {
+local prepare_resume = {
 	operation = "picker_prepare",
 	mentioned = true,
 	session_id = ctx.session_id,
 	block_id = ctx.block_id,
-})
+}
+local resumed = actions.quick_open_backend({}, prepare_resume)
 assert(resumed.root == root, "a resumed Codex thread identifies the checkout when the parent shell is at home")
-local references = actions.quick_open_backend({}, {
+local search_resume = {
 	operation = "picker_search",
 	mentioned = true,
 	root = root,
 	limit = 50,
 	session_id = ctx.session_id,
 	block_id = ctx.block_id,
-})
+}
+local references = actions.quick_open_backend({}, search_resume)
 assert(references.matches[1].title == "Entry point", "mentioned files come from the exact resumed thread")
 assert(
 	actions.quick_open_file(ctx, { path = "src/main.go", action = "path" }).path == "/remote" .. root .. "/src/main.go"
 )
 terminal_child.cwd = root
 codex_context = { resumed = true }
-local missing_thread, thread_error = pcall(actions.quick_open_backend, {}, {
-	operation = "picker_prepare",
-	mentioned = true,
-	session_id = ctx.session_id,
-	block_id = ctx.block_id,
-})
+local missing_thread, thread_error = pcall(actions.quick_open_backend, {}, prepare_resume)
 assert(not missing_thread and thread_error:find("resumed Codex checkout", 1, true), "do not guess the checkout")
+selected_resume = true
+local selected = actions.quick_open_backend({}, prepare_resume)
+assert(selected.root == root, "use the thread selected after Codex started")
+references = actions.quick_open_backend({}, search_resume)
+assert(references.matches[1].title == "Entry point", "search the thread reported by Rex")
+selected_resume = false
 terminal_child = nil
 foreground = { cwd = root }
 ctx.server = nil

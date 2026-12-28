@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"io"
 	"io/fs"
@@ -97,7 +98,7 @@ type codexContext struct {
 	Resumed bool   `json:"resumed,omitempty"`
 }
 
-func resumedCodexContext(pid string) codexContext {
+func resumedCodexContext(ctx context.Context, pid, reportedThread, shellCWD string) codexContext {
 	id, err := strconv.Atoi(pid)
 	if runtime.GOOS != "linux" || err != nil || id <= 0 {
 		return codexContext{}
@@ -117,13 +118,41 @@ func resumedCodexContext(pid string) codexContext {
 		return codexContext{}
 	}
 	thread := codexResumeThread(argv)
+	result := savedCodexContext(thread)
+	if thread == "" && reportedThread != "" && !codexOverridesCheckout(argv[2:]) {
+		result = reportedCodexContext(ctx, reportedThread, shellCWD)
+	}
+	result.Resumed = true
+	return result
+}
+
+func savedCodexContext(thread string) codexContext {
 	file := openCodexRollout(thread)
 	if file == nil {
-		return codexContext{Resumed: true}
+		return codexContext{}
 	}
 	defer file.Close()
-	result := readCodexContext(file, thread)
-	result.Resumed = true
+	return readCodexContext(file, thread)
+}
+
+func reportedCodexContext(ctx context.Context, thread, shellCWD string) codexContext {
+	if !filepath.IsAbs(shellCWD) {
+		return codexContext{}
+	}
+	result := savedCodexContext(thread)
+	if result.CWD == "" {
+		return codexContext{}
+	}
+	savedRoot, err := worktree(ctx, result.CWD)
+	if err != nil {
+		return codexContext{}
+	}
+	if result.CWD != shellCWD {
+		shellRoot, err := worktree(ctx, shellCWD)
+		if err != nil || savedRoot != shellRoot {
+			return codexContext{}
+		}
+	}
 	return result
 }
 
@@ -140,13 +169,12 @@ func sameProcessUser(status string) bool {
 }
 
 func codexResumeThread(argv []string) string {
-	if len(argv) < 3 || filepath.Base(argv[0]) != "codex" || argv[1] != "resume" {
+	if len(argv) < 3 || filepath.Base(argv[0]) != "codex" || argv[1] != "resume" || codexOverridesCheckout(argv[2:]) {
 		return ""
 	}
 	for _, arg := range argv[2:] {
 		option, _, _ := strings.Cut(arg, "=")
-		// A new launch can set a different folder.
-		if option == "--last" || option == "--cd" || option == "-C" {
+		if option == "--last" {
 			return ""
 		}
 	}
@@ -170,6 +198,20 @@ func codexResumeThread(argv []string) string {
 		}
 	}
 	return ""
+}
+
+func codexOverridesCheckout(args []string) bool {
+	for _, arg := range args {
+		option, _, _ := strings.Cut(arg, "=")
+		switch option {
+		case "--cd", "--worktree", "--remote", "--cloud":
+			return true
+		}
+		if strings.HasPrefix(option, "-C") {
+			return true
+		}
+	}
+	return false
 }
 
 func readCodexContext(input io.Reader, thread string) codexContext {

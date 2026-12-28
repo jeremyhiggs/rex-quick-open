@@ -99,7 +99,7 @@ func TestSpecializedViewerCompatibility(t *testing.T) {
 	}
 }
 
-func TestSpecializedViewerLaunchArguments(t *testing.T) {
+func TestViewerLaunchArgumentsFromHostDirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix executable fixture")
 	}
@@ -109,6 +109,10 @@ func TestSpecializedViewerLaunchArguments(t *testing.T) {
 	}
 	root := t.TempDir()
 	git(t, root, "init", "-q")
+	t.Chdir(root)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("REX_QO_VIEWER_DIR", home)
 	tools := t.TempDir()
 	if err := os.Symlink(gitPath, filepath.Join(tools, "git")); err != nil {
 		t.Fatal(err)
@@ -120,6 +124,10 @@ func TestSpecializedViewerLaunchArguments(t *testing.T) {
 		file, id, program string
 		args              []string
 	}{
+		{"-- [世界].md", "leaf", "leaf", []string{"open", "--type", "md"}},
+		{"-- [世界].txt", "bat", "bat", []string{"--no-config", "--paging=never", "--"}},
+		{"-- [世界].txt", "bat", "batcat", []string{"--no-config", "--paging=never", "--"}},
+		{"-- [世界].txt", "less", "less", []string{"--"}},
 		{"-- [世界].jsonl", "jless", "jless", []string{"--"}},
 		{"-- [世界].yaml", "jless", "jless", []string{"--yaml", "--"}},
 		{"-- [世界].tsv", "csvlens", "csvlens", []string{"--tab-separated", "--"}},
@@ -157,6 +165,11 @@ func TestSpecializedViewerLaunchArguments(t *testing.T) {
 				}
 			}
 			stub := `#!/bin/sh
+[ . -ef "$REX_QO_VIEWER_DIR" ] || exit 1
+case "$1" in
+  --help) printf '%s\n' 'leaf [open] --type'; exit 0 ;;
+  version) printf '%s\n' 'leaf 0.22.2'; exit 0 ;;
+esac
 if [ "$1" = icat ] && [ "$2" = --help ]; then
   printf '%s\n' '--hold --transfer-mode --stdin --engine --fit'
   exit 0
@@ -171,7 +184,7 @@ printf '%s\0' "$@" > "$REX_QO_ARGS"
 				t.Fatal(err)
 			}
 			defer os.Remove(program)
-			if err := launchViewer(root, test.file, test.id, false); err != nil {
+			if err := launchViewer(".", test.file, test.id, false); err != nil {
 				t.Fatal(err)
 			}
 			data, err := os.ReadFile(argsFile)
@@ -234,6 +247,7 @@ case "$1" in
 esac
 `
 	const fakeLauncher = `#!/bin/sh
+[ ! . -ef "$REX_QO_CHECKOUT" ] || exit 1
 [ "${MISE_CONFIG_DIR:-$XDG_CONFIG_HOME/mise}" = "$REX_QO_MISE_CONFIG" ] &&
 [ "${MISE_DATA_DIR:-$XDG_DATA_HOME/mise}" = "$REX_QO_MISE_DATA" ] &&
 exec "$REX_QO_LEAF" "$@"
@@ -257,7 +271,13 @@ exec "$REX_QO_LEAF" "$@"
 	t.Setenv("REX_QO_MISE_CONFIG", filepath.Join(configHome, "mise"))
 	t.Setenv("REX_QO_LEAF", leaf)
 	t.Setenv("REX_QO_LEAF_RESULT", result)
+	t.Setenv("REX_QO_CHECKOUT", root)
 	t.Setenv("REX_BLOCK", "block:example")
+	menu, err := viewerMenu(root, "notes.md", false, "leaf")
+	if err != nil || len(menu.Choices) != 1 || !menu.Choices[0].Available {
+		t.Fatalf("Leaf menu = %+v, %v", menu, err)
+	}
+	t.Chdir(root)
 	if err := launchViewer(root, "notes.md", "leaf", false); err != nil {
 		t.Fatal(err)
 	}

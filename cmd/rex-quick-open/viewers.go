@@ -128,8 +128,18 @@ func leafArgs(p string, text bool, header []byte) []string {
 	return nil
 }
 
-func probeCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
+func viewerCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, exe, args...)
+	// Use the host's home for both checks and launches. PATH shims can
+	// change behavior in a checkout. Every viewer gets an absolute file path.
+	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
+		cmd.Dir = home
+	}
+	return cmd
+}
+
+func probeCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
+	cmd := viewerCommand(ctx, exe, args...)
 	// A wrapper's child may keep the captured pipes open after cancellation.
 	cmd.WaitDelay = 250 * time.Millisecond
 	return cmd
@@ -139,7 +149,10 @@ func probeCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
 // and that its version meets our requirements.
 func leafUnavailable(ctx context.Context, exe string) string {
 	help, err := probeCommand(ctx, exe, "--help").Output()
-	if err != nil || !bytes.Contains(help, []byte("leaf [open]")) || !bytes.Contains(help, []byte("--type")) {
+	if err != nil {
+		return "Cannot run Leaf Reader from PATH"
+	}
+	if !bytes.Contains(help, []byte("leaf [open]")) || !bytes.Contains(help, []byte("--type")) {
 		return "Leaf Reader not installed"
 	}
 	version, err := probeCommand(ctx, exe, "version").Output()
@@ -267,6 +280,10 @@ func viewerMenu(root, relative string, linked bool, requested string) (viewerMen
 }
 
 func viewersForPath(p, requested string) ([]viewer, error) {
+	p, err := filepath.Abs(p)
+	if err != nil {
+		return nil, err
+	}
 	f, err := os.Open(p)
 	if err != nil {
 		return nil, err
@@ -348,14 +365,13 @@ func launchViewer(root, relative, id string, linked bool) error {
 		// SIGTERM to clean up the private config. Leave Ctrl-C to the viewer.
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGTERM)
 		defer stop()
-		cmd := exec.CommandContext(ctx, v.command[0], v.command[1:]...)
-		cmd.Dir = root
+		cmd := viewerCommand(ctx, v.command[0], v.command[1:]...)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		// Block less from running commands, editing files, writing logs or
 		// using input filters.
-		cmd.Env = viewerEnvironment(os.Environ())
+		cmd.Env = viewerEnvironment(cmd.Environ())
 		if id == "leaf" {
 			config, err := leafReadOnlyConfig()
 			if err != nil {

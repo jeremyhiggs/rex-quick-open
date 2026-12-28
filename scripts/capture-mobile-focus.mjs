@@ -28,33 +28,22 @@ const chrome = process.env.REX_CAPTURE_CHROME || "google-chrome";
 const recordVideo = process.argv.includes("--video");
 
 const fixture = `
-local call = rex.call
-local selection = {}
-rex.call = function(method, args)
-  if method == "client.inspect" then
-    return { client = { info = { platform = "ios", kind = "app" } },
-      actions = { { name = "session.select" }, { name = "client.keyboard.show" } } }
-  end
-  if method == "client.perform" and args.action == "session.select" then
-    local view = assert(call("session.view", { session_id = args.session_id }))
-    for _, window in ipairs(view.windows) do
-      if window.window_id == args.args.window_id then
-        selection = { focused_before = window.focused_block_id, target = args.block_id }
-      end
-    end
-    return call("session.focus_block", { session_id = args.session_id, block_id = args.block_id })
-  end
-  return call(method, args)
+rex.client.inspect = function()
+  return { client = { info = { platform = "ios", kind = "app" } },
+    actions = { { name = "session.select" }, { name = "client.keyboard.show" } } }
 end
-rex.action({
-  name = "capture_focus_state",
-  title = "Read Capture Focus State",
-  run = function()
-    local state = selection
-    selection = {}
-    return state
-  end,
-})
+rex.client.perform = function(args)
+  assert(args.action == "session.select" and args.args.session_id == args.session_id)
+  local state = assert(rex.session.view({ session_id = args.session_id }))
+  assert(state.active_window_id == args.args.window_id)
+  for _, window in ipairs(state.windows) do
+    if window.window_id == state.active_window_id then
+      assert(window.focused_block_id == args.block_id)
+      return { performed_by = args.client_id }
+    end
+  end
+  error("Active tab missing")
+end
 `;
 
 async function screenshot(work, name, capture, title, width, height) {
@@ -108,9 +97,16 @@ async function capture(work, rx) {
     ),
   );
   const session = terminal.session_id;
-  const origin = terminal.initial_windows[0].block_ids[0];
+  const originWindow = terminal.initial_windows[0];
+  const origin = originWindow.block_ids[0];
   const call = async (method, args) =>
     JSON.parse(await rx("api", "call", method, JSON.stringify(args)));
+  const otherWindow = await call("session.new_window", {
+    session_id: session,
+    window_label: "Another tab",
+    focus: false,
+    layout: { block: { flavor: "com.superlogical.terminal.shell" } },
+  });
   const action = (name, args = {}) =>
     call("client.action", {
       action: name,
@@ -119,8 +115,28 @@ async function capture(work, rx) {
       origin: "api",
       args,
     });
-  const view = async () =>
-    (await call("session.view", { session_id: session })).windows[0];
+  const sessionView = () => call("session.view", { session_id: session });
+  const view = async () => {
+    const state = await sessionView();
+    return state.windows.find(
+      (window) => window.window_id === state.active_window_id,
+    );
+  };
+  const restored = () =>
+    waitFor(async () => {
+      const state = await sessionView();
+      if (state.active_window_id !== originWindow.window_id) return false;
+      const terminal = state.windows.find(
+        (window) => window.window_id === originWindow.window_id,
+      );
+      return (
+        terminal.focused_block_id === origin &&
+        state.windows.length === 2 &&
+        state.windows.some(
+          (window) => window.window_id === otherWindow.window_id,
+        )
+      );
+    }, "the originating terminal and its sibling tab after dismissal");
   const blockArgs = (block) => ["-s", session, "-b", block];
   const resize = (block, columns, rows) =>
     rx(
@@ -140,20 +156,16 @@ async function capture(work, rx) {
     screenshot(work, name, await screen(block, "html"), title, width, height);
 
   async function open(name, columns = 43, rows = 25) {
-    const { result } = await action(name);
+    const { result, client_actions: actions } = await action(name);
     const picker = result.block_id;
-    const { result: selection } = await action("capture_focus_state");
-    assert.equal(selection.target, origin);
-    assert.equal(
-      selection.focused_before,
-      origin,
-      "the tab switch must precede the picker",
+    assert.deepEqual(
+      actions.map((entry) => entry.action),
+      ["client.keyboard.show"],
     );
-    assert.equal(
-      (await view()).focused_block_id,
-      picker,
-      "the picker must take focus",
-    );
+    assert.notEqual(result.window_id, originWindow.window_id);
+    const active = await view();
+    assert.equal(active.window_id, result.window_id);
+    assert.equal(active.focused_block_id, picker, "the picker must take focus");
     await resize(picker, columns, rows);
     return picker;
   }
@@ -164,6 +176,7 @@ async function capture(work, rx) {
         chrome,
         sessionTitle: "Sample API",
         blockTitle: "Quick Open Mentioned File",
+        bounds: [0, 0, 1, 1],
         video: join(output, "mobile-focus-iphone.mp4"),
       },
       async (viewport, render, captureStill) => {
@@ -213,10 +226,7 @@ async function capture(work, rx) {
           await delay(1400);
           active = origin;
           await key(picker, "esc");
-          await waitFor(
-            async () => (await view()).focused_block_id === origin,
-            "the restored terminal",
-          );
+          await restored();
           await delay(850);
         } finally {
           running = false;
@@ -249,10 +259,7 @@ async function capture(work, rx) {
   await shown(picker, "Select a viewer");
   await frame(picker, "03-viewers", "Quick Open Mentioned File");
   await key(picker, "esc");
-  await waitFor(
-    async () => (await view()).focused_block_id === origin,
-    "the restored terminal",
-  );
+  await restored();
   await frame(origin, "04-restored", "Agent terminal");
 
   const regular = await open("quick_open_file");
@@ -260,10 +267,7 @@ async function capture(work, rx) {
   assert.ok(!(await screen(regular)).includes("dist/capture.txt"));
   await frame(regular, "regular-picker", "Quick Open File");
   await key(regular, "esc");
-  await waitFor(
-    async () => (await view()).focused_block_id === origin,
-    "the restored terminal",
-  );
+  await restored();
 
   const linked = await open("quick_open_mentioned_file");
   await shown(linked, "Capture log · dist/capture.txt");
@@ -278,6 +282,25 @@ async function capture(work, rx) {
       selected.title === "Capture log" && selected.path === "dist/capture.txt"
     );
   }, "the selected generated file");
+  await waitFor(async () => {
+    const state = await sessionView();
+    if (state.windows.length !== 2) return false;
+    assert.ok(
+      state.windows.some(
+        (window) => window.window_id === otherWindow.window_id,
+      ),
+    );
+    assert.equal(state.active_window_id, originWindow.window_id);
+    const focused = state.windows.find(
+      (window) => window.window_id === originWindow.window_id,
+    ).focused_block_id;
+    if (!focused || focused === origin || focused === linked) return false;
+    const { block } = await call("session.describe_block", {
+      session_id: session,
+      block_id: focused,
+    });
+    return block.label === "Quick Open File — dist/capture.txt";
+  }, "the focused file preview");
 }
 
 const work = await mkdtemp(join(tmpdir(), "rex-focus-"));

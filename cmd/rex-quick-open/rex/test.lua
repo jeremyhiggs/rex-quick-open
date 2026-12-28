@@ -30,9 +30,17 @@ local catalog, native_request
 local outside_link, clipboard_path
 local video_zoom
 local mobile_video
-local server_focus, selected_before_launch
+local server_focus, queued_tab, selected_tab
 local function response(stdout)
 	return { ok = true, stdout = stdout }
+end
+local function place_picker(args, window)
+	options = args.layout.block.options
+	next_id = next_id + 1
+	launched[#launched + 1] = args
+	local block = "picker" .. next_id
+	server_focus = options.mobile and "origin" or block
+	return { block_ids = { block }, window_id = window }
 end
 rex = {
 	bind = function(key, handler)
@@ -42,10 +50,39 @@ rex = {
 		actions[a.name] = a.run
 	end,
 	client = {
-		queue = function(name)
+		inspect = function(args)
+			assert(args.client_id == "client")
+			return {
+				client = { info = { platform = platform, kind = "app" }, principal = { transport = "unix" } },
+				actions = client_actions,
+			}
+		end,
+		perform = function(args)
+			assert(args.client_id == "client" and args.session_id == "session")
+			if args.action == "session.select" then
+				local window = server_focus:match("^picker") and "picker-window" or "window"
+				assert(args.args.session_id == "session" and args.args.window_id == window)
+				assert(args.block_id == server_focus)
+			else
+				assert(args.block_id == "origin")
+			end
+			performed[#performed + 1] = args.action
+			if not remote_control then
+				return nil, "Turn on Remote Control in Settings"
+			end
+			if args.action == "session.select" then
+				selected_tab = args.block_id
+			end
+			return {}
+		end,
+		queue = function(name, args)
 			assert(launched[#launched].focus)
 			if queue_error then
 				error("Client disconnected")
+			end
+			if name == "session.select" then
+				assert(args.session_id == "session" and args.window_id == "picker-window")
+				queued_tab = server_focus
 			end
 			queued[#queued + 1] = name
 		end,
@@ -182,26 +219,6 @@ rex = {
 		}
 	end,
 	call = function(method, args)
-		if method == "client.inspect" then
-			assert(args.client_id == "client")
-			return {
-				client = { info = { platform = platform, kind = "app" }, principal = { transport = "unix" } },
-				actions = client_actions,
-			}
-		end
-		if method == "client.perform" then
-			assert(args.client_id == "client" and args.block_id == "origin" and args.session_id == "session")
-			performed[#performed + 1] = args.action
-			if not remote_control then
-				return nil, "Turn on Remote Control in Settings"
-			end
-			if args.action == "session.select" then
-				assert(args.args.session_id == "session" and args.args.window_id == "window")
-				selected_before_launch = #launched
-				server_focus = args.block_id
-			end
-			return {}
-		end
 		if method == "com.superlogical.terminal.process" then
 			assert(args.block_id == "origin")
 			process_queries = process_queries + 1
@@ -275,11 +292,12 @@ rex = {
 				assert(args.layout.block.options.working_dir == root)
 				return { block_ids = { "clipboard" } }
 			end
-			options = args.layout.block.options
-			next_id = next_id + 1
-			launched[#launched + 1] = args
-			server_focus = "picker" .. next_id
-			return { block_ids = { server_focus } }
+			assert(not args.layout.block.options.mobile)
+			return place_picker(args, "window")
+		end,
+		new_window = function(args)
+			assert(args.focus and args.layout.block.options.mobile)
+			return place_picker(args, "picker-window")
 		end,
 	},
 }
@@ -538,16 +556,17 @@ remote_control = true
 ctx.origin = "api"
 local mobile_mentioned = actions.quick_open_mentioned_file(ctx, {})
 assert(options.mobile and options.mentioned and server_focus == mobile_mentioned.block_id)
-assert(selected_before_launch == #launched - 1, "the iOS client selects the tab before the overlay opens")
-assert(queued[2] == "client.keyboard.show" and not queued[3], "only the keyboard is queued after opening")
+assert(mobile_mentioned.window_id == "picker-window" and selected_tab == mobile_mentioned.block_id)
+assert(queued[2] == "client.keyboard.show" and not queued[3])
 ctx.server = nil
 ctx.origin = "palette"
 remote_control = false
-local denied = actions.quick_open_mentioned_file(ctx, {})
-assert(server_focus == denied.block_id, "refusal to switch tabs leaves the picker focused on Rex")
+local local_picker = actions.quick_open_mentioned_file(ctx, {})
+assert(queued_tab == local_picker.block_id, "the calling client can select its own tab with Remote Control off")
+assert(queued[3] == "session.select" and queued[4] == "client.keyboard.show")
 remote_control = true
 local mobile_picker = actions.quick_open_file(ctx, {})
-assert(selected_before_launch == #launched - 1 and server_focus == mobile_picker.block_id)
+assert(selected_tab == mobile_picker.block_id and server_focus == mobile_picker.block_id)
 local launch_request = {
 	operation = "picker_launch",
 	session_id = "session",
@@ -562,11 +581,19 @@ launch_request.preview_id = mobile_preview.block_id
 local attempts = #performed
 remote_control = true
 actions.quick_open_backend({}, launch_request)
-assert(performed[attempts + 1] == "pane.focus.right" and server_focus == mobile_preview.block_id)
+assert(performed[attempts + 1] == "session.select" and server_focus == mobile_preview.block_id)
 launch_request.preview_id = "stale"
 actions.quick_open_backend({}, launch_request)
 assert(#performed == attempts + 1, "a stale preview does not change focus")
 launch_request.preview_id = mobile_preview.block_id
+launch_request.picker_id = local_picker.block_id
+server_focus = mobile_picker.block_id
+actions.quick_open_backend({}, launch_request)
+assert(
+	#performed == attempts + 1 and server_focus == mobile_picker.block_id,
+	"a stale picker cannot refocus its preview"
+)
+launch_request.picker_id = mobile_picker.block_id
 remote_control = false
 server_focus = "origin"
 actions.quick_open_backend({}, launch_request)
@@ -578,6 +605,17 @@ client_actions = {}
 server_focus = "origin"
 actions.quick_open_backend({}, launch_request)
 assert(#performed == attempts + 2 and server_focus == mobile_preview.block_id, "unsupported clients keep server focus")
+client_actions = { { name = "session.select" } }
+remote_control = true
+launch_request.preview_id = nil
+launch_request.picker_id = local_picker.block_id
+server_focus = mobile_picker.block_id
+actions.quick_open_backend({}, launch_request)
+assert(#performed == attempts + 2 and server_focus == mobile_picker.block_id, "a replaced picker cannot steal focus")
+launch_request.picker_id = mobile_picker.block_id
+actions.quick_open_backend({}, launch_request)
+assert(#performed == attempts + 3 and performed[#performed] == "session.select")
+assert(server_focus == "origin" and selected_tab == "origin", "dismissal focuses and selects the originating pane")
 closed[mobile_preview.block_id] = true
 
 local request = { operation = "picker_prepare", session_id = "session", block_id = "origin" }
@@ -702,8 +740,11 @@ rex = {
 			return { result = { root = root, host = "host" } }
 		end
 		if args.operation == "picker_focus" then
-			preview_focus_calls = preview_focus_calls + 1
-			assert(args.picker_id == "picker" and args.preview_id == "preview" and detached == #opened_files)
+			assert(args.picker_id == "picker")
+			if args.preview_id then
+				preview_focus_calls = preview_focus_calls + 1
+				assert(args.preview_id == "preview" and detached == #opened_files)
+			end
 			return { result = {} }
 		end
 		assert(args.root == root)

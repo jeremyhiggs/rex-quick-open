@@ -73,7 +73,9 @@ Verify the binary before copying it. See [remote host setup](cmd/rex-quick-open/
 ## Usage
 
 From a Git checkout, run `rex-quick-open open` or invoke **Quick Open File**
-from the Rex command palette. The picker opens above the terminal in a floating pane.
+from the Rex command palette. On iPhone and iPad, the picker opens in a
+temporary tab that closes when you dismiss it or open a file. On desktop, it
+opens above the terminal in a floating pane.
 Type to search the entire index. Results update when the background scan finishes.
 
 ![File search with the selected match highlighted](docs/assets/quick-open-search.png)

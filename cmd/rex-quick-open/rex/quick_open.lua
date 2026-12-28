@@ -401,14 +401,26 @@ return function(config)
 		return graphics and "pane.focus.down" or "pane.focus.right"
 	end
 
-	local function focus_client(client_id, action, session, origin, timeout)
-		return rex.call("client.perform", {
+	local function focus_client(client_id, action, session, block, timeout, args)
+		return rex.client.perform({
 			client_id = client_id,
 			action = action,
+			args = args,
 			session_id = session,
-			block_id = origin,
+			block_id = block,
 			timeout_ms = timeout,
 		})
+	end
+
+	local function select_client_window(client_id, session, block, window)
+		return focus_client(
+			client_id,
+			"session.select",
+			session,
+			block,
+			1500,
+			{ session_id = session, window_id = window }
+		)
 	end
 
 	local function supports(client, name)
@@ -519,13 +531,17 @@ return function(config)
 				mobile = args.mobile,
 			},
 		}
-		local opened = checked(rex.session.new_layer({
-			session_id = session,
-			window_id = window,
-			bounds = { 0.10, 0.10, 0.80, 0.66 },
-			focus = true,
-			layout = { block = block },
-		}))
+		local placement = { session_id = session, focus = true, layout = { block = block } }
+		local opened
+		if args.mobile then
+			placement.window_label = block.label
+			opened = checked(rex.session.new_window(placement))
+			window = opened.window_id
+		else
+			placement.window_id = window
+			placement.bounds = { 0.10, 0.10, 0.80, 0.66 }
+			opened = checked(rex.session.new_layer(placement))
+		end
 		local key = session .. ":" .. origin
 		local previous = pickers[key]
 		local current = opened.block_ids[1]
@@ -536,30 +552,48 @@ return function(config)
 		if previous and previous.id ~= current then
 			rex.call("block.close", { session_id = session, block_id = previous.id })
 		end
+		if args.mobile then
+			rex.session.focus_block({ session_id = session, block_id = current })
+		end
 		return { block_id = current, origin = origin, window_id = window }
 	end
 
-	local function focus_picker_preview(args)
+	local function focus_after_picker(args)
 		local session, origin, preview = args.session_id, args.block_id, args.preview_id
 		local key = session .. ":" .. origin
-		if not preview or previews[key] ~= preview then
+		local picker_id, owner = args.picker_id, pickers[key]
+		if picker_id and (not owner or owner.id ~= picker_id) then
 			return {}
 		end
-		local picker = pickers[key]
-		local client_id = picker and picker.id == args.picker_id and picker.mobile_client
-		local client = client_id and rex.call("client.inspect", { client_id = client_id })
-		local mobile = client and client.client and client.client.info and client.client.info.platform == "ios"
-		local zoom = args.mobile and graphics_viewer(args.viewer)
-		local action = focus_action(zoom)
-		if mobile and supports(client, action) then
-			focus_client(client_id, action, session, origin, 1500)
+		if (preview and previews[key] ~= preview) or not (preview or picker_id) then
+			return {}
 		end
-		if previews[key] == preview then
-			if zoom then
-				rex.call("session.zoom_block", { session_id = session, block_id = preview, zoom = true })
-			else
-				rex.session.focus_block({ session_id = session, block_id = preview })
+		local target = preview or origin
+		local client_id = picker_id and owner.mobile_client
+		local client = client_id and rex.client.inspect({ client_id = client_id })
+		local mobile = client and client.client and client.client.info and client.client.info.platform == "ios"
+		local zoom = preview and args.mobile and graphics_viewer(args.viewer)
+		local window
+		if mobile and supports(client, "session.select") then
+			local info = rex.session.describe_block({ session_id = session, block_id = target })
+			window = info and info.block and info.block.window_id
+		elseif preview and mobile then
+			local action = focus_action(zoom)
+			if supports(client, action) then
+				focus_client(client_id, action, session, origin, 1500)
 			end
+		end
+		if pickers[key] ~= owner or (preview and previews[key] ~= preview) then
+			return {}
+		end
+		local focused
+		if zoom then
+			focused = rex.call("session.zoom_block", { session_id = session, block_id = target, zoom = true })
+		else
+			focused = rex.session.focus_block({ session_id = session, block_id = target })
+		end
+		if focused and window then
+			select_client_window(client_id, session, target, window)
 		end
 		return {}
 	end
@@ -672,7 +706,7 @@ rex.stop(0)
 		elseif args.operation == "picker_open" then
 			return open_picker(args)
 		elseif args.operation == "picker_focus" then
-			return focus_picker_preview(args)
+			return focus_after_picker(args)
 		elseif args.operation == "picker_forget_mentions" then
 			local owner = pickers[args.session_id .. ":" .. args.block_id]
 			if owner and owner.id == args.picker_id then
@@ -821,7 +855,7 @@ rex.stop(0)
 		if ctx.server then
 			return true
 		end
-		local client = ctx.client_id and rex.call("client.inspect", { client_id = ctx.client_id })
+		local client = ctx.client_id and rex.client.inspect({ client_id = ctx.client_id })
 		return client
 				and client.client
 				and client.client.info
@@ -856,30 +890,10 @@ rex.stop(0)
 		if not ctx.client_id or (ctx.origin ~= "palette" and ctx.origin ~= "key" and ctx.origin ~= "api") then
 			return
 		end
-		local client = rex.call("client.inspect", { client_id = ctx.client_id })
+		local client = rex.client.inspect({ client_id = ctx.client_id })
 		local info = client and client.client and client.client.info
 		if info and info.platform == "ios" and (ctx.origin ~= "api" or info.kind == "app") then
 			return client
-		end
-	end
-
-	local function select_picker_window(ctx, mobile, session, origin)
-		if not supports(mobile, "session.select") then
-			return
-		end
-		local server = ctx.server and rex.server(ctx.server) or rex
-		local info = server.session.describe_block({ session_id = session, block_id = origin })
-		local window = info and info.block and info.block.window_id
-		if window then
-			-- Select the tab first so the client cannot put the old pane back in front.
-			rex.call("client.perform", {
-				client_id = ctx.client_id,
-				action = "session.select",
-				args = { session_id = session, window_id = window },
-				session_id = session,
-				block_id = origin,
-				timeout_ms = 1500,
-			})
 		end
 	end
 
@@ -891,7 +905,6 @@ rex.stop(0)
 		local session = assert(ctx.session_id, "Quick Open requires a Rex session")
 		local mobile = ios_action_client(ctx)
 		if not args.path or not (args.viewer or args.action) then
-			select_picker_window(ctx, mobile, session, origin)
 			local opened = request(ctx, {
 				operation = "picker_open",
 				session_id = session,
@@ -907,6 +920,12 @@ rex.stop(0)
 				mobile = mobile and true or nil,
 				mobile_client_id = mobile and ctx.client_id or nil,
 			})
+			if opened and opened.window_id and supports(mobile, "session.select") then
+				local selected = select_client_window(ctx.client_id, session, opened.block_id, opened.window_id)
+				if not selected then
+					pcall(rex.client.queue, "session.select", { session_id = session, window_id = opened.window_id })
+				end
+			end
 			if supports(mobile, "client.keyboard.show") then
 				pcall(rex.client.queue, "client.keyboard.show")
 			end

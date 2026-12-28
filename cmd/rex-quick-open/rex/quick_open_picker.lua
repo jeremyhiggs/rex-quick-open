@@ -154,7 +154,7 @@ local function draw(self, frame)
 	end
 end
 
-local function dismiss(self, list)
+local function dismiss(self, preview)
 	local cache = self.cache
 	cache.closing = true
 	local target = {
@@ -180,13 +180,20 @@ local function dismiss(self, list)
 		if self.options.mentioned then
 			backend(self, "picker_forget_mentions", {})
 		end
+		if self.options.mobile then
+			backend(self, "picker_focus", {
+				preview_id = preview and preview.block_id,
+				viewer = preview and preview.viewer,
+				mobile = true,
+			})
+		end
 	else
+		local list = cache.menu or cache
 		list.status = one_line(err or "Could not dismiss Quick Open")
 	end
-	return detached
 end
 
-local function finish(self, file)
+local function finish(self, file, preview)
 	local cache, options = self.cache, self.options
 	cache.menu = nil
 	self.state.selection = {
@@ -197,7 +204,7 @@ local function finish(self, file)
 		start_line = file.start_line or options.start_line,
 		end_line = file.end_line or options.end_line,
 	}
-	return dismiss(self, cache)
+	dismiss(self, preview)
 end
 
 local function preview(self, file, viewer)
@@ -216,13 +223,7 @@ local function preview(self, file, viewer)
 		list.status = one_line(err)
 		return
 	end
-	if finish(self, file) and self.options.mobile then
-		backend(self, "picker_focus", {
-			preview_id = opened.block_id,
-			viewer = opened.viewer,
-			mobile = self.options.mobile,
-		})
-	end
+	finish(self, file, opened)
 	cache.busy = false
 end
 
@@ -337,7 +338,7 @@ local function key(self, event)
 	local menu = cache.menu
 	local list = menu or cache
 	if event.key == "esc" or event.key == "ctrl+q" or (event.key == "q" and (menu or not cache.field)) then
-		dismiss(self, list)
+		dismiss(self)
 		return
 	end
 	if not cache.field then

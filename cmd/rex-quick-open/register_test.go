@@ -189,7 +189,10 @@ func TestRegisterReloadsConfig(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell fixture is Unix-specific")
 	}
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	toolDir := filepath.Join(root, "tools")
 	if err := os.Mkdir(toolDir, 0755); err != nil {
 		t.Fatal(err)

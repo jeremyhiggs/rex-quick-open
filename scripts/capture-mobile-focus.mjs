@@ -1,0 +1,338 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import {
+  recordViewport,
+  waitFor,
+} from "../skills/rex-block-capture/scripts/record-rex-viewport.mjs";
+
+const execute = promisify(execFile);
+const helper = fileURLToPath(
+  new URL("../dist/rex-quick-open", import.meta.url),
+);
+const output = fileURLToPath(new URL("../dist/mobile-focus", import.meta.url));
+const chrome = process.env.REX_CAPTURE_CHROME || "google-chrome";
+const recordVideo = process.argv.includes("--video");
+
+const fixture = `
+local call = rex.call
+local selection = {}
+rex.call = function(method, args)
+  if method == "client.inspect" then
+    return { client = { info = { platform = "ios", kind = "app" } },
+      actions = { { name = "session.select" }, { name = "client.keyboard.show" } } }
+  end
+  if method == "client.perform" and args.action == "session.select" then
+    local view = assert(call("session.view", { session_id = args.session_id }))
+    for _, window in ipairs(view.windows) do
+      if window.window_id == args.args.window_id then
+        selection = { focused_before = window.focused_block_id, target = args.block_id }
+      end
+    end
+    return call("session.focus_block", { session_id = args.session_id, block_id = args.block_id })
+  end
+  return call(method, args)
+end
+rex.action({
+  name = "capture_focus_state",
+  title = "Read Capture Focus State",
+  run = function()
+    local state = selection
+    selection = {}
+    return state
+  end,
+})
+`;
+
+async function screenshot(work, name, capture, title, width, height) {
+  const page = join(work, `${name}.html`);
+  await writeFile(
+    page,
+    `<!doctype html><meta charset="utf-8"><style>
+    *{box-sizing:border-box}html{background:#0f131a;color:#e5ecf6;font:16px system-ui}body{margin:0}
+    main{margin:22px 18px;border:1px solid #42536b;border-radius:13px;overflow:hidden;background:#171e29}
+    h1{font-size:16px;margin:0;padding:11px 12px;background:#263348}
+    section{padding:10px 11px;overflow:hidden;font:13px/19px monospace;--vt-palette-7:#e5ecf6;--vt-palette-8:#9baac0}
+    section div{font-family:inherit!important}
+    </style><main><h1>${title}</h1><section>${capture}</section></main>`,
+  );
+  await execute(
+    chrome,
+    [
+      "--headless",
+      "--no-sandbox",
+      "--disable-dev-shm-usage",
+      `--user-data-dir=${join(work, "chrome")}`,
+      `--window-size=${width},${height}`,
+      `--screenshot=${join(output, `${name}.png`)}`,
+      pathToFileURL(page).href,
+    ],
+    { timeout: 20000 },
+  );
+}
+
+async function capture(work, rx) {
+  const checkout = join(work, "worktree");
+  await mkdir(join(checkout, "docs"), { recursive: true });
+  await mkdir(join(checkout, "dist"));
+  await writeFile(join(checkout, ".gitignore"), "/dist/\n");
+  await writeFile(join(checkout, "README.md"), "# Sample API\n");
+  await writeFile(join(checkout, "docs", "network.md"), "# Network guide\n");
+  await writeFile(join(checkout, "dist", "capture.txt"), "Generated capture\n");
+  await execute("git", ["init", "-q"], { cwd: checkout });
+  const terminal = JSON.parse(
+    await rx(
+      "new",
+      "Quick Open focus test",
+      "--json",
+      "--cwd",
+      checkout,
+      "--shell=none",
+      "--",
+      "/bin/sh",
+      "-c",
+      "printf 'Sample API workspace\\nREADME.md:1\\ndocs/network.md:1\\n[Capture log](dist/capture.txt)\\n'; exec sleep 90",
+    ),
+  );
+  const session = terminal.session_id;
+  const origin = terminal.initial_windows[0].block_ids[0];
+  const call = async (method, args) =>
+    JSON.parse(await rx("api", "call", method, JSON.stringify(args)));
+  const action = (name, args = {}) =>
+    call("client.action", {
+      action: name,
+      session_id: session,
+      block_id: origin,
+      origin: "api",
+      args,
+    });
+  const view = async () =>
+    (await call("session.view", { session_id: session })).windows[0];
+  const blockArgs = (block) => ["-s", session, "-b", block];
+  const resize = (block, columns, rows) =>
+    rx(
+      "block",
+      "call",
+      ...blockArgs(block),
+      "resize",
+      JSON.stringify({ columns, rows }),
+    );
+  const screen = (block, format = "text") =>
+    rx("capture", ...blockArgs(block), "--trim", "--format", format);
+  const key = (block, name) =>
+    rx("send-key", ...blockArgs(block), "--action", "press", name);
+  const shown = (block, text) =>
+    waitFor(async () => (await screen(block)).includes(text), text);
+  const frame = async (block, name, title, width = 430, height = 680) =>
+    screenshot(work, name, await screen(block, "html"), title, width, height);
+
+  async function open(name, columns = 43, rows = 25) {
+    const { result } = await action(name);
+    const picker = result.block_id;
+    const { result: selection } = await action("capture_focus_state");
+    assert.equal(selection.target, origin);
+    assert.equal(
+      selection.focused_before,
+      origin,
+      "the tab switch must precede the picker",
+    );
+    assert.equal(
+      (await view()).focused_block_id,
+      picker,
+      "the picker must take focus",
+    );
+    await resize(picker, columns, rows);
+    return picker;
+  }
+
+  if (recordVideo) {
+    await recordViewport(
+      {
+        chrome,
+        sessionTitle: "Sample API",
+        blockTitle: "Quick Open Mentioned File",
+        video: join(output, "mobile-focus-iphone.mp4"),
+      },
+      async (viewport, render, captureStill) => {
+        await resize(
+          origin,
+          Math.floor((viewport.width - 28) / 8),
+          Math.floor((viewport.height - 84) / 19),
+        );
+        await shown(origin, "docs/network.md:1");
+        let active = origin;
+        let running = true;
+        let streamError;
+        const stream = (async () => {
+          while (running) {
+            const block = active;
+            const html = await screen(block, "html").catch((error) => {
+              if (running && block === active) throw error;
+            });
+            if (running && block === active) {
+              await render(html, block !== origin);
+            }
+            await delay(75);
+          }
+        })().catch((error) => {
+          streamError = error;
+        });
+
+        try {
+          await delay(950);
+          const picker = await open(
+            "quick_open_mentioned_file",
+            viewport.columns,
+            viewport.rows,
+          );
+          await shown(picker, "Capture log");
+          active = picker;
+          await delay(1100);
+          await captureStill(join(output, "mentioned-phone-viewport.png"));
+          for (const letter of "log") {
+            await key(picker, letter);
+            await delay(210);
+          }
+          await shown(picker, "1 of 1 matches");
+          await delay(750);
+          await key(picker, "enter");
+          await shown(picker, "Select a viewer");
+          await delay(1400);
+          active = origin;
+          await key(picker, "esc");
+          await waitFor(
+            async () => (await view()).focused_block_id === origin,
+            "the restored terminal",
+          );
+          await delay(850);
+        } finally {
+          running = false;
+          await stream;
+        }
+        if (streamError) throw streamError;
+      },
+    );
+    return;
+  }
+
+  await resize(origin, 43, 25);
+  await shown(origin, "docs/network.md:1");
+  await frame(origin, "01-origin", "Agent terminal");
+  const picker = await open("quick_open_mentioned_file");
+  await shown(picker, "Capture log · dist/capture.txt");
+  await shown(picker, "↑↓ · Enter · Esc/Ctrl+Q Close");
+  await frame(picker, "02-mentioned", "Quick Open Mentioned File");
+  await resize(picker, 86, 14);
+  await shown(picker, "↑↓ Select  ·  Enter Open with  ·  Ctrl+R Refresh");
+  await frame(
+    picker,
+    "mentioned-landscape",
+    "Quick Open Mentioned File",
+    830,
+    390,
+  );
+  await resize(picker, 43, 25);
+  await key(picker, "enter");
+  await shown(picker, "Select a viewer");
+  await frame(picker, "03-viewers", "Quick Open Mentioned File");
+  await key(picker, "esc");
+  await waitFor(
+    async () => (await view()).focused_block_id === origin,
+    "the restored terminal",
+  );
+  await frame(origin, "04-restored", "Agent terminal");
+
+  const regular = await open("quick_open_file");
+  await shown(regular, "README.md");
+  assert.ok(!(await screen(regular)).includes("dist/capture.txt"));
+  await frame(regular, "regular-picker", "Quick Open File");
+  await key(regular, "esc");
+  await waitFor(
+    async () => (await view()).focused_block_id === origin,
+    "the restored terminal",
+  );
+
+  const linked = await open("quick_open_mentioned_file");
+  await shown(linked, "Capture log · dist/capture.txt");
+  await key(linked, "enter");
+  await shown(linked, "Select a viewer");
+  await key(linked, "enter");
+  await waitFor(async () => {
+    const selected = JSON.parse(
+      await rx("block", "call", ...blockArgs(linked), "selection"),
+    );
+    return (
+      selected.title === "Capture log" && selected.path === "dist/capture.txt"
+    );
+  }, "the selected generated file");
+}
+
+const work = await mkdtemp(join(tmpdir(), "rex-focus-"));
+const endpoint = `unix://${join(work, "rex.sock")}`;
+const config = join(work, "init.lua");
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !/^(REX_|XDG_)/.test(name)),
+);
+for (const name of ["STATE", "DATA", "CACHE", "CONFIG"])
+  env[`XDG_${name}_HOME`] = work;
+env.XDG_RUNTIME_DIR = work;
+let server;
+let exited;
+try {
+  await mkdir(output, { recursive: true });
+  await execute(helper, ["register", "--config", config], { env });
+  await appendFile(config, fixture);
+  const options = ["--autostart=false", "-S", endpoint, "--timeout", "4s"];
+  server = spawn(
+    "rex",
+    [
+      ...options,
+      "server",
+      "run",
+      "--listen",
+      endpoint,
+      "--restore=false",
+      "--state-dir",
+      work,
+      "--config",
+      config,
+    ],
+    { env, stdio: "ignore" },
+  );
+  exited = new Promise((resolve) => server.once("close", resolve));
+  await once(server, "spawn");
+  await waitFor(
+    async () =>
+      (await stat(join(work, "rex.sock")).catch(() => null))?.isSocket(),
+    "the test server",
+  );
+  const rx = async (...args) =>
+    (await execute("rex", [...options, ...args], { env, timeout: 8000 }))
+      .stdout;
+  await capture(work, rx);
+  console.log(
+    `Mobile focus checks passed. ${recordVideo ? "Recording" : "Screenshots"} saved in ${output}`,
+  );
+} finally {
+  if (server?.pid && server.exitCode === null && server.signalCode === null) {
+    server.kill("SIGTERM");
+    await Promise.race([exited, delay(2000, undefined, { ref: false })]);
+    if (server.exitCode === null && server.signalCode === null)
+      server.kill("SIGKILL");
+    await exited;
+  }
+  await rm(work, { recursive: true, force: true });
+}

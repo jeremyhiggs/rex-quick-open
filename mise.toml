@@ -1,5 +1,5 @@
 [tools]
-go = "1.27.4"
+go = "1.27.5"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
 lua = "5.1.5"
 stylua = "2.6.0"
@@ -106,7 +106,7 @@ run = [
   "shfmt -i 2 -ci -w scripts/*.sh",
   "taplo format mise.toml",
   "dprint fmt .vale.ini",
-  "prettier --write AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml .golangci.yml .oxlintrc.json .dprint.json .vale/styles/config/views/SourceComments.yml",
+  "prettier --write AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills skills scripts .github .luarc.json .markdownlint-cli2.yaml .golangci.yml .oxlintrc.json .dprint.json .vale/styles/config/views/SourceComments.yml",
 ]
 
 [tasks.lint]
@@ -125,9 +125,11 @@ run = [
   "zizmor --offline --min-severity low .github/workflows",
   "taplo lint mise.toml",
   "dprint check .vale.ini",
-  "prettier --check AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills scripts .github .luarc.json .markdownlint-cli2.yaml .golangci.yml .oxlintrc.json .dprint.json .vale/styles/config/views/SourceComments.yml",
-  "oxlint scripts",
+  "prettier --check AGENTS.md README.md CHANGELOG.md docs cmd/rex-quick-open/skills skills scripts .github .luarc.json .markdownlint-cli2.yaml .golangci.yml .oxlintrc.json .dprint.json .vale/styles/config/views/SourceComments.yml",
+  "oxlint scripts skills",
   "node --check scripts/capture-demo.mjs",
+  "node --check scripts/capture-mobile-focus.mjs",
+  "node --check skills/rex-block-capture/scripts/record-rex-viewport.mjs",
   "markdownlint-cli2",
   'lua-language-server --configpath "$(pwd)/.luarc.json" --check cmd/rex-quick-open/rex --checklevel Warning',
   "mise run lint:smells",
@@ -137,9 +139,9 @@ run = [
 description = "Report complexity, code duplication and prose warnings"
 run = [
   "golangci-lint run --enable gocyclo --issues-exit-code 0",
-  "jscpd --format go,javascript,lua,bash --reporters console --fail-on-empty cmd scripts",
+  "jscpd --format go,javascript,lua,bash --reporters console --fail-on-empty cmd scripts skills",
   "vale --no-global sync --if-needed",
-  "vale --no-global AGENTS.md README.md CHANGELOG.md docs cmd scripts .github mise.toml .golangci.yml .markdownlint-cli2.yaml .vale/styles/config/views/SourceComments.yml",
+  "vale --no-global AGENTS.md README.md CHANGELOG.md docs cmd scripts skills .github mise.toml .golangci.yml .markdownlint-cli2.yaml .vale/styles/config/views/SourceComments.yml",
 ]
 
 [tasks.validate]
@@ -157,3 +159,8 @@ description = "Capture native Rex Quick Open in a disposable macOS server and wi
 depends = ["build"]
 tools = { "github:openclaw/Peekaboo" = "4.9.10", ffmpeg = "9.1.0" }
 run = "node scripts/capture-demo.mjs"
+
+[tasks."capture:mobile-focus"]
+description = "Test mobile picker focus and save Rex block screenshots"
+depends = ["build"]
+run = "node scripts/capture-mobile-focus.mjs"

@@ -4,14 +4,16 @@ Find files in local or remote Git worktrees with a custom Rex block.
 Quick Open opens a read-only preview beside the originating terminal.
 It needs no separate language runtime.
 
+> [!IMPORTANT]
+> Quick Open 0.3.0 requires **Rex Server 1.1.0 or later** on each host that
+> provides the action or runs the picker. The picker also works with 1.1.0
+> previews that support Lua blocks, starting with preview 2. Use Quick Open
+> 0.2.0 with older Rex servers.
+
 [Watch the Quick Open demo (MP4)](docs/assets/quick-open-demo.mp4).
 The screenshots and videos render block captures from a live Rex session on Linux.
 
 ## Installation
-
-Quick Open 0.3.0 requires **Rex Server 1.1.0 or later**. The picker also works
-with 1.1.0 previews that support Lua blocks, starting with preview 2. Keep
-Quick Open v0.2.0 if you use an older Rex server.
 
 Install Git and the viewers you want on the checkout host.
 

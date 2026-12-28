@@ -66,30 +66,18 @@ rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise use -g
 rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise x -- rex-quick-open register
 ```
 
-Replace `0.3.0` with the authorized version. For private releases, the target
-host needs repository read access. Do not forward a client's token into a Rex
-terminal or its environment. If diagnostics are necessary, add
-`--keep-open --json` to the install command and capture the returned block.
+Use the version the user asked for. For private releases, the host needs
+access to the repo. Keep the client's token out of the Rex pane and its
+environment. To debug the install, add `--keep-open --json` and capture the
+block it returns.
 
 ### Install a verified binary
 
-If the host lacks mise or cannot reach releases, check its OS and CPU type.
+If the host lacks mise or cannot reach GitHub, run `uname -sm` on the host.
+Use the OS and CPU type to pick `rex-quick-open-{darwin,linux}-{amd64,arm64}`.
+Use `arm64` on Apple Silicon and `amd64` on Intel.
 
-On Mac or Linux, run `uname -sm`. On Windows, run this in PowerShell:
-
-<!-- Vale counts the .NET identifier as prose. -->
-<!-- vale Direct.Ease = NO -->
-
-```powershell
-[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
-```
-
-<!-- vale Direct.Ease = YES -->
-
-Pick `rex-quick-open-{darwin,linux,windows}-{amd64,arm64}`. On Windows, add
-`.exe`. Use `arm64` on Apple Silicon and `amd64` on Intel.
-
-For Linux AMD64, create a local download directory first. Then run:
+Create a local folder for the download. For Linux AMD64, run:
 
 ```sh
 gh release download v0.3.0 --repo jeremyhiggs/rex-quick-open --pattern rex-quick-open-linux-amd64 --pattern SHA256SUMS --dir DOWNLOAD_DIR
@@ -99,15 +87,14 @@ rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- chmod +x RE
 rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- REMOTE_BIN_DIR/rex-quick-open register
 ```
 
-If `gh release verify-asset` is unavailable, verify the binary against its
-exact `SHA256SUMS` entry using `sha256sum`, `shasum -a 256`, or
-`Get-FileHash -Algorithm SHA256`. If the checksums do not match, stop.
+If you lack `gh release verify-asset`, use `sha256sum` or `shasum -a 256`.
+Check the result against the binary's entry in `SHA256SUMS`.
+If the checksums do not match, stop.
 
 Find the user's home directory on the host first. Replace `REMOTE_BIN_DIR`
 with a full path to a bin directory for that user, such as `.local/bin` in
 their home. If the path does not exist, create it. Only replace a binary for
-an upgrade the user approved. On Windows, use `/C:/...` as the path prefix.
-Keep `.exe` and skip `chmod`. Keep the binary in place when you clean up.
+an upgrade the user approved. Keep the binary in place when you clean up.
 
 ### Verify and open
 

@@ -49,22 +49,21 @@ expect_failure run_plan "${versioned:0:12}" version.txt 0.2.0
 expect_failure env RELEASE_NOTES=$' \n\t' mise --cd "$root" run release:check-notes
 RELEASE_NOTES='Release notes' mise --cd "$root" run release:check-notes
 
-# Check the manifest covers all six nonempty binaries, not just those present.
+# Require a manifest with all four nonempty release binaries.
 mkdir assets
 expect_failure bash "$root/scripts/release-assets.sh" write assets
-for platform in darwin linux windows; do
+for platform in darwin linux; do
   for arch in amd64 arm64; do
     name="rex-quick-open-$platform-$arch"
-    if [[ "$platform" == windows ]]; then name+=.exe; fi
     printf '%s' "$name" >"assets/$name"
   done
 done
 bash "$root/scripts/release-assets.sh" write assets
 bash "$root/scripts/release-assets.sh" check assets
-test "$(wc -l <assets/SHA256SUMS)" -eq 6
+test "$(wc -l <assets/SHA256SUMS)" -eq 4
 (cd assets && shasum -a 256 --check --strict SHA256SUMS)
 cp assets/SHA256SUMS complete-manifest
-head -n 5 complete-manifest >assets/SHA256SUMS
+head -n 3 complete-manifest >assets/SHA256SUMS
 expect_failure bash "$root/scripts/release-assets.sh" check assets
 cp complete-manifest assets/SHA256SUMS
 printf tampered >assets/rex-quick-open-darwin-amd64

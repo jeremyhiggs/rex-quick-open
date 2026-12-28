@@ -5,7 +5,6 @@ cd "${2:?Expected an asset directory}"
 assets=(
   rex-quick-open-darwin-amd64 rex-quick-open-darwin-arm64
   rex-quick-open-linux-amd64 rex-quick-open-linux-arm64
-  rex-quick-open-windows-amd64.exe rex-quick-open-windows-arm64.exe
 )
 for asset in "${assets[@]}"; do
   if [[ ! -f "$asset" || ! -s "$asset" ]]; then

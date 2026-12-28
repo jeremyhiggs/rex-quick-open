@@ -38,8 +38,8 @@ For a private repo, [set up a GitHub token for mise](https://mise.jdx.dev/dev-to
 
 Download the matching binary and `SHA256SUMS` from
 [GitHub Releases](https://github.com/jeremyhiggs/rex-quick-open/releases).
-Choose `darwin`, `linux`, or `windows` and `arm64` (Apple Silicon or ARM64)
-or `amd64` (Intel or x86-64). Windows binaries have an `.exe` extension.
+Choose `darwin` or `linux` and `arm64` (Apple Silicon or ARM64)
+or `amd64` (Intel or x86-64).
 Verify the binary against its SHA-256 checksum before running it.
 
 For example, on an Apple Silicon Mac:
@@ -51,7 +51,6 @@ chmod +x ~/.local/bin/rex-quick-open
 ~/.local/bin/rex-quick-open register
 ```
 
-On Windows, place the binary in a stable location and run its `register` command.
 Mac builds are not signed with a Developer ID or notarized. Gatekeeper can
 ask you to let them run.
 
@@ -241,7 +240,7 @@ Run `mise run bench` to measure the Go matcher and Git discovery.
 
 Run `mise install`, `mise run format`, and `mise run validate`.
 See [repository instructions](AGENTS.md) for lint and maintainability checks.
-GitHub CI builds six binary variants, verifies their checksums, and runs the
+GitHub CI builds four binary variants, verifies their checksums, and runs the
 native Mac binaries. Sample builds passed live tests on Apple Silicon and Linux
 x86-64. The tests included a preview from Mac to a Linux host.
 

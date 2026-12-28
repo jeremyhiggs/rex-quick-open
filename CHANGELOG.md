@@ -15,15 +15,12 @@ and [Semantic Versioning](https://semver.org/) for versions.
 - Use a Rex custom block UI for file search. It opens as a floating pane on desktop and a temporary foreground tab on iPhone and iPad. Close it to return to the original pane, or open a file to focus its preview.
 - Search the full Git file inventory with the bundled fzf matcher. Results update when the background scan finishes. You can page through every match.
 - Require Rex Server 1.1.0 or later. Compatible 1.1 previews start with preview 2. To upgrade, install 0.3.0 and run `rex-quick-open register` on each host that provides the action or runs the picker.
+- Ship AMD64 and ARM64 binaries for macOS and Linux. Windows binaries remain available through 0.2.0.
 
 ### Fixed
 
 - Recover the worktree for explicit and interactive Codex resumes on Linux when Rex cannot read the process's working directory. Use the shell's directory for other programs in that case.
 - Skip the Quick Open config block on Rex builds without the Lua plugin API.
-
-### Security
-
-- Update `golang.org/x/sys` to v0.44.0 to pick up the Windows fix. [GO-2026-5024](https://pkg.go.dev/vuln/GO-2026-5024)
 
 ## [0.2.0] - 2026-12-10
 

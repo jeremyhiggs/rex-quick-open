@@ -52,7 +52,7 @@ The [CI workflow](../.github/workflows/ci.yml) follows this sequence:
    Pin tools in [mise.toml](../mise.toml) and actions to commit SHAs.
 2. Package the tested commit on a fresh GitHub-hosted runner with read-only
    repository permissions. Install only the build tools. Do not restore a mise cache.
-3. Build standalone AMD64 and ARM64 binaries for macOS, Linux, and Windows
+3. Build standalone AMD64 and ARM64 binaries for macOS and Linux
    with CGO disabled. Generate [SHA256SUMS](../scripts/release-assets.sh) and verify
    the embedded version and checksums.
 4. Upload the binaries as an artifact. Reuse the exact manifest check before

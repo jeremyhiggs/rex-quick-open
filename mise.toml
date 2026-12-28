@@ -32,14 +32,6 @@ run = "go build -trimpath -o dist/rex-quick-open-linux-amd64 ./cmd/rex-quick-ope
 env = { GOOS = "linux", GOARCH = "arm64", CGO_ENABLED = "0" }
 run = "go build -trimpath -o dist/rex-quick-open-linux-arm64 ./cmd/rex-quick-open"
 
-[tasks."build:windows-amd64"]
-env = { GOOS = "windows", GOARCH = "amd64", CGO_ENABLED = "0" }
-run = "go build -trimpath -o dist/rex-quick-open-windows-amd64.exe ./cmd/rex-quick-open"
-
-[tasks."build:windows-arm64"]
-env = { GOOS = "windows", GOARCH = "arm64", CGO_ENABLED = "0" }
-run = "go build -trimpath -o dist/rex-quick-open-windows-arm64.exe ./cmd/rex-quick-open"
-
 [tasks."build:macos-amd64"]
 env = { GOOS = "darwin", GOARCH = "amd64", CGO_ENABLED = "0" }
 run = "go build -trimpath -o dist/rex-quick-open-darwin-amd64 ./cmd/rex-quick-open"
@@ -49,14 +41,12 @@ env = { GOOS = "darwin", GOARCH = "arm64", CGO_ENABLED = "0" }
 run = "go build -trimpath -o dist/rex-quick-open-darwin-arm64 ./cmd/rex-quick-open"
 
 [tasks.package]
-description = "Build all six release binaries and generate SHA256SUMS"
+description = "Build macOS and Linux release binaries and generate SHA256SUMS"
 run = [
   "mise run build:linux-amd64",
   "mise run build:linux-arm64",
   "mise run build:macos-amd64",
   "mise run build:macos-arm64",
-  "mise run build:windows-amd64",
-  "mise run build:windows-arm64",
   "bash scripts/release-assets.sh write dist",
 ]
 

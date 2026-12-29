@@ -8,6 +8,11 @@ Run `mise run format` and `mise run validate` before sharing changes. CI runs
 the same checks. Fix lint and security errors. Review complexity, duplication,
 and writing warnings. Do not refactor sound code just to lower a metric.
 
+For user-visible features, show the same workflow at iPhone size, on a Linux
+desktop, and in the native Mac client. Save a screenshot and a short
+recording for each. Link them in the README and add them to the PR.
+Use a disposable Rex session for each capture.
+
 Format and lint each language with its pinned tools in `mise.toml`:
 
 | Files         | Format             | Lint                               |

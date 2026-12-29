@@ -118,6 +118,14 @@ Links found only in saved replies appear after the pane's results.
 
 Run `rex do quick_open_mentioned_file` to invoke the same action from the CLI.
 
+The demo follows 48 labeled paths with Down Arrow. It opens the viewer menu
+for `src/server.go:6`.
+
+| Layout                         | Screenshot                                                 | Recording                                                       |
+| ------------------------------ | ---------------------------------------------------------- | --------------------------------------------------------------- |
+| iPhone size, live block output | [View](docs/assets/quick-open-mentioned-iphone.png)        | [Watch MP4](docs/assets/quick-open-mentioned-iphone.mp4)        |
+| Linux desktop, live overlay    | [View](docs/assets/quick-open-mentioned-linux-desktop.png) | [Watch MP4](docs/assets/quick-open-mentioned-linux-desktop.mp4) |
+
 ### Keyboard shortcuts
 
 | Key                 | File search                                          | Viewer menu                                           |
@@ -267,16 +275,26 @@ Run `mise run capture:demo -- --finder` for the Finder video and screenshots.
 The task hides the sample Finder window's sidebar before recording. It crops
 the clip to the active test window and restores the sidebar before closing.
 
-On macOS, run `mise run capture:demo -- --mentioned` to record Quick Open
-Mentioned File in a Rex window. It saves the desktop recording and screenshots
-in `dist/mobile-focus/`.
+### Feature demos
 
-On Linux, run `mise run capture:mobile-focus` with Rex 1.1 and Google Chrome.
-The test checks both pickers and saves portrait and landscape block
-screenshots in `dist/mobile-focus/`. Add `-- --video` to record the live Rex
-block laid out in a 430 × 932 Chrome viewport. Video recording needs FFmpeg.
+Capture the same workflow at iPhone size, on a Linux desktop, and in the
+native Mac client. Use a screenshot and a short recording for each layout.
+Save the verified assets under `docs/assets/` and link them in the README
+and PR. Close the disposable Rex sessions after capture.
+
+On Linux, run `mise run capture:mentioned` with Rex 1.1, Google Chrome, and
+FFmpeg. It saves `mentioned-iphone` at 430 × 932 and `mentioned-desktop`
+at 1280 × 800. Both run live Rex blocks in Chrome at the target size.
+Run `mise run capture:mobile-focus` for portrait and landscape focus checks.
+
+On macOS, run `mise run capture:demo -- --mentioned` to record the same
+list in a native Rex window. It saves `mentioned-mac.mp4` and screenshots.
+Both capture tasks save their output under `dist/mobile-focus/`.
+
 The [Rex Block Capture skill](skills/rex-block-capture/SKILL.md) covers the
 capture workflow and includes the recorder for use in other Rex projects.
+
+### Publishing
 
 To publish a release, update the version and add matching changelog notes.
 Merge the PR into `main`. See [how releases work](docs/release-and-installation.md).

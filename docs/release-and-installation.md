@@ -48,16 +48,16 @@ Each project owns its build matrix, artifact names and native smoke tests.
 
 The [CI workflow](../.github/workflows/ci.yml) follows this sequence:
 
-1. Check formatting and lint, then run tests and builds.
-   Pin tools in [mise.toml](../mise.toml) and actions to commit SHAs.
-2. Package the tested commit on a fresh GitHub-hosted runner with read-only
+1. Package the commit on a fresh GitHub-hosted runner with read-only
    repository permissions. Install only the build tools. Do not restore a mise cache.
-3. Build standalone AMD64 and ARM64 binaries for macOS and Linux
-   with CGO disabled. Generate [SHA256SUMS](../scripts/release-assets.sh) and verify
-   the embedded version and checksums.
-4. Upload the binaries as an artifact. Reuse the exact manifest check before
-   each native smoke test. Execute the macOS binaries on
-   Intel and Apple Silicon runners. Verify the Apple Silicon ad-hoc signature.
+2. Build standalone AMD64 and ARM64 binaries for macOS and Linux
+   with CGO disabled. Generate [SHA256SUMS](../scripts/release-assets.sh)
+   and upload the binaries and manifest as one artifact.
+3. Run formatting checks, lint, tests, builds and benchmarks on all four
+   native platforms. Pin tools in [mise.toml](../mise.toml) and actions to commit SHAs.
+4. Each validation runner downloads the same artifact by ID, checks the
+   manifest and runs its native binary to verify the embedded version.
+   The Apple Silicon runner also verifies the ad-hoc signature.
 5. In a separate job with contents-write and attestation-read permissions, install only the pinned
    GitHub CLI. Download that artifact by ID
    and verify its checksums. Push the lightweight `vX.Y.Z` tag for the tested

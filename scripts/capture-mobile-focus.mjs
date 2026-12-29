@@ -18,6 +18,12 @@ import {
   recordViewport,
   waitFor as waitForCapture,
 } from "../skills/rex-block-capture/scripts/record-rex-viewport.mjs";
+import {
+  mentionCount,
+  mentionedCommand,
+  scrollToMention,
+  selectedMention,
+} from "./mentioned-demo.mjs";
 
 const abort = new AbortController();
 const { signal } = abort;
@@ -36,10 +42,37 @@ const helper = fileURLToPath(
 const output = fileURLToPath(new URL("../dist/mobile-focus", import.meta.url));
 const chrome = process.env.REX_CAPTURE_CHROME || "google-chrome";
 const recordVideo = process.argv.includes("--video");
+const demoViewports = [
+  {
+    name: "iphone",
+    width: 430,
+    height: 932,
+    bounds: [0, 0, 1, 1],
+    mobile: true,
+  },
+  {
+    name: "desktop",
+    width: 1280,
+    height: 800,
+    bounds: [0.1, 0.1, 0.8, 0.66],
+    mobile: false,
+  },
+];
+let testSession;
 
 const fixture = `
+local platform = "ios"
+rex.action({
+  name = "quick_open_capture_platform",
+  title = "Set the capture platform",
+  args = { platform = "string" },
+  run = function(_, args)
+    platform = args.platform
+    return {}
+  end,
+})
 rex.client.inspect = function()
-  return { client = { info = { platform = "ios", kind = "app" } },
+  return { client = { info = { platform = platform, kind = "app" } },
     actions = { { name = "session.select" }, { name = "client.keyboard.show" } } }
 end
 rex.client.perform = function(args)
@@ -92,6 +125,13 @@ async function capture(work, rx) {
   await writeFile(join(checkout, "docs", "network.md"), "# Network guide\n");
   await writeFile(join(checkout, "dist", "capture.txt"), "Generated capture\n");
   await execute("git", ["init", "-q"], { cwd: checkout });
+  const command = recordVideo
+    ? await mentionedCommand(checkout)
+    : [
+        "/bin/sh",
+        "-c",
+        "printf 'Sample API workspace\\nREADME.md:1\\ndocs/network.md:1\\n[Capture log](dist/capture.txt)\\n'; exec sleep 90",
+      ];
   const terminal = JSON.parse(
     await rx(
       "new",
@@ -101,12 +141,11 @@ async function capture(work, rx) {
       checkout,
       "--shell=none",
       "--",
-      "/bin/sh",
-      "-c",
-      "printf 'Sample API workspace\\nREADME.md:1\\ndocs/network.md:1\\n[Capture log](dist/capture.txt)\\n'; exec sleep 90",
+      ...command,
     ),
   );
   const session = terminal.session_id;
+  testSession = session;
   const originWindow = terminal.initial_windows[0];
   const origin = originWindow.block_ids[0];
   const call = async (method, args) =>
@@ -117,13 +156,13 @@ async function capture(work, rx) {
     focus: false,
     layout: { block: { flavor: "com.superlogical.terminal.shell" } },
   });
-  const action = (name, args = {}) =>
+  const action = (name) =>
     call("client.action", {
       action: name,
       session_id: session,
       block_id: origin,
       origin: "api",
-      args,
+      args: {},
     });
   const sessionView = () => call("session.view", { session_id: session });
   const view = async () => {
@@ -170,14 +209,14 @@ async function capture(work, rx) {
   const frame = async (block, name, title, width = 430, height = 680) =>
     screenshot(work, name, await screen(block, "html"), title, width, height);
 
-  async function open(name, columns = 43, rows = 25) {
+  async function open(name, columns = 43, rows = 25, mobile = true) {
     const { result, client_actions: actions } = await action(name);
     const picker = result.block_id;
     assert.deepEqual(
-      actions.map((entry) => entry.action),
-      ["client.keyboard.show"],
+      (actions ?? []).map((entry) => entry.action),
+      mobile ? ["client.keyboard.show"] : [],
     );
-    assert.notEqual(result.window_id, originWindow.window_id);
+    assert.equal(result.window_id !== originWindow.window_id, mobile);
     const active = await view();
     assert.equal(active.window_id, result.window_id);
     assert.equal(active.focused_block_id, picker, "the picker must take focus");
@@ -186,72 +225,73 @@ async function capture(work, rx) {
   }
 
   if (recordVideo) {
-    await recordViewport(
-      {
-        chrome,
-        signal,
-        sessionTitle: "Sample API",
-        blockTitle: "Quick Open Mentioned File",
-        bounds: [0, 0, 1, 1],
-        video: join(output, "mobile-focus-iphone.mp4"),
-      },
-      async (viewport, render, captureStill) => {
-        await resize(
-          origin,
-          Math.floor((viewport.width - 28) / 8),
-          Math.floor((viewport.height - 84) / 19),
-        );
-        await shown(origin, "docs/network.md:1");
-        let active = origin;
-        let running = true;
-        let streamError;
-        const stream = (async () => {
-          while (running) {
-            const block = active;
-            const html = await screen(block, "html").catch((error) => {
-              if (running && block === active) throw error;
-            });
-            if (running && block === active) {
-              await render(html, block !== origin);
+    for (const { name, ...layout } of demoViewports) {
+      await call("client.action", {
+        action: "quick_open_capture_platform",
+        args: { platform: layout.mobile ? "ios" : "linux" },
+      });
+      await recordViewport(
+        {
+          ...layout,
+          chrome,
+          signal,
+          sessionTitle: "Sample API",
+          blockTitle: "Quick Open Mentioned File",
+          video: join(output, `mentioned-${name}.mp4`),
+        },
+        async (viewport, render, captureStill) => {
+          await resize(origin, viewport.originColumns, viewport.originRows);
+          await shown(origin, "Release checklist");
+          let active = origin;
+          let running = true;
+          let streamError;
+          const stream = (async () => {
+            while (running) {
+              const block = active;
+              const html = await screen(block, "html").catch((error) => {
+                if (running && block === active) throw error;
+              });
+              if (running && block === active) {
+                await render(html, block !== origin);
+              }
+              await delay(75);
             }
-            await delay(75);
-          }
-        })().catch((error) => {
-          streamError = error;
-        });
+          })().catch((error) => {
+            streamError = error;
+          });
 
-        try {
-          await delay(950);
-          const picker = await open(
-            "quick_open_mentioned_file",
-            viewport.columns,
-            viewport.rows,
-          );
-          await shown(picker, "Capture log");
-          active = picker;
-          await delay(1100);
-          await captureStill(join(output, "mentioned-phone-viewport.png"));
-          for (const letter of "log") {
-            await key(picker, letter);
-            await delay(210);
+          try {
+            await delay(950);
+            const picker = await open(
+              "quick_open_mentioned_file",
+              viewport.columns,
+              viewport.rows,
+              layout.mobile,
+            );
+            await shown(picker, `${mentionCount} of ${mentionCount} matches`);
+            await shown(picker, "› Release checklist · ops/release.md");
+            active = picker;
+            await delay(1100);
+            await scrollToMention(() => key(picker, "down"), delay);
+            await shown(picker, `› ${selectedMention}`);
+            await delay(1000);
+            await captureStill(join(output, `mentioned-${name}.png`));
+            await key(picker, "enter");
+            await shown(picker, `Open with · ${selectedMention}`);
+            await delay(1400);
+            await backToSearch(picker);
+            active = origin;
+            await key(picker, "esc");
+            await restored();
+            await delay(850);
+          } finally {
+            running = false;
+            await stream;
           }
-          await shown(picker, "1 of 1 matches");
-          await delay(750);
-          await key(picker, "enter");
-          await shown(picker, "Select a viewer");
-          await delay(1400);
-          await backToSearch(picker);
-          active = origin;
-          await key(picker, "esc");
-          await restored();
-          await delay(850);
-        } finally {
-          running = false;
-          await stream;
-        }
-        if (streamError) throw streamError;
-      },
-    );
+          if (streamError) throw streamError;
+        },
+      );
+    }
     return;
   }
 
@@ -366,15 +406,36 @@ try {
       .stdout;
   await capture(work, rx);
   console.log(
-    `Mobile focus checks passed. ${recordVideo ? "Recording" : "Screenshots"} saved in ${output}`,
+    recordVideo
+      ? `Mentioned-file recordings saved in ${output}`
+      : `Mobile focus checks passed. Screenshots saved in ${output}`,
   );
 } finally {
-  if (server?.pid && server.exitCode === null && server.signalCode === null) {
-    server.kill("SIGTERM");
-    await Promise.race([exited, sleep(2000, undefined, { ref: false })]);
-    if (server.exitCode === null && server.signalCode === null)
-      server.kill("SIGKILL");
-    await exited;
+  try {
+    if (
+      testSession &&
+      server?.exitCode === null &&
+      server.signalCode === null
+    ) {
+      const close = (...args) =>
+        executeFile("rex", ["--autostart=false", "-S", endpoint, ...args], {
+          env,
+          timeout: 6000,
+        });
+      await close("kill", testSession);
+      const { stdout } = await close("list", "--json");
+      assert.ok(
+        !JSON.parse(stdout).sessions.some((s) => s.session_id === testSession),
+      );
+    }
+  } finally {
+    if (server?.pid && server.exitCode === null && server.signalCode === null) {
+      server.kill("SIGTERM");
+      await Promise.race([exited, sleep(2000, undefined, { ref: false })]);
+      if (server.exitCode === null && server.signalCode === null)
+        server.kill("SIGKILL");
+      await exited;
+    }
+    await rm(work, { recursive: true, force: true });
   }
-  await rm(work, { recursive: true, force: true });
 }

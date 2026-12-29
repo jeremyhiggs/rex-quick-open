@@ -132,6 +132,7 @@ export async function recordViewport(
     sessionTitle = "Rex",
     blockTitle = "Rex block",
     bounds = [0.1, 0.1, 0.8, 0.66],
+    mobile = true,
     chrome = process.env.REX_CAPTURE_CHROME || "google-chrome",
     ffmpeg = process.env.REX_CAPTURE_FFMPEG || "ffmpeg",
     signal = new AbortController().signal,
@@ -157,7 +158,7 @@ export async function recordViewport(
     { env: { ...process.env, TMPDIR: work }, stdio: "ignore" },
   );
   let chromeSession, recorder, timer, lastFrame;
-  const movie = join(work, "phone.mp4");
+  const movie = join(work, "viewport.mp4");
   const staged = join(output, `.${basename(work)}.mp4`);
   const cancel = addAbortListener(signal, () => {
     chromeSession?.close();
@@ -192,7 +193,7 @@ export async function recordViewport(
       screenWidth: width,
       screenHeight: height,
       deviceScaleFactor: 1,
-      mobile: true,
+      mobile,
     });
     const { frameTree } = await send("Page.getFrameTree");
     await send("Page.setDocumentContent", {
@@ -223,8 +224,13 @@ export async function recordViewport(
       const metrics = cell.getBoundingClientRect();
       cell.remove();
       const bounds = block.getBoundingClientRect();
-      return { width: innerWidth, height: innerHeight, columns: Math.floor((bounds.width - 20) / metrics.width),
-        rows: Math.floor((bounds.height - 20) / 19) };
+      const origin = document.getElementById("origin");
+      const main = origin.parentElement;
+      return { width: innerWidth, height: innerHeight,
+        columns: Math.floor((bounds.width - 20) / metrics.width),
+        rows: Math.floor((bounds.height - 20) / 19),
+        originColumns: Math.floor((origin.clientWidth - 28) / metrics.width),
+        originRows: Math.floor((main.clientHeight - 28) / 19) };
     })()`);
     if (
       dimensions.width !== width ||

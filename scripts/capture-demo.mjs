@@ -17,6 +17,12 @@ import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import {
+  mentionCount,
+  mentionedCommand,
+  scrollToMention,
+  selectedMention,
+} from "./mentioned-demo.mjs";
 
 const abort = new AbortController();
 const executeFile = promisify(execFile);
@@ -94,7 +100,7 @@ if (
   );
 }
 await mkdir(lock, { mode: 0o700 });
-let root, server, desktop, recorder, finderTarget;
+let root, server, desktop, recorder, finderTarget, closeSession;
 let restoreSidebar = false;
 let saved = false;
 try {
@@ -236,6 +242,13 @@ try {
   const identity = await request("whoami");
   if (identity.pid !== server.pid || identity.endpoint !== endpoint)
     throw new Error("Unexpected Rex server identity.");
+  const command = mentionedDemo
+    ? await mentionedCommand(project)
+    : [
+        "/bin/sh",
+        "-c",
+        'printf "Sample API workspace\\n$ git status --short\\n"; git status --short; printf "\\n$ "; exec /bin/sleep 300',
+      ];
   const session = JSON.parse(
     await rexctl(
       "new",
@@ -245,13 +258,26 @@ try {
       project,
       "--shell=none",
       "--",
-      "/bin/sh",
-      "-c",
-      mentionedDemo
-        ? 'printf "Sample API workspace\\n\\n[Routing and architecture](docs/architecture.md)\\n[API request handler](src/server.go:6)\\n[Project configuration](settings.json)\\n\\n$ "; exec /bin/sleep 300'
-        : 'printf "Sample API workspace\\n$ git status --short\\n"; git status --short; printf "\\n$ "; exec /bin/sleep 300',
+      ...command,
     ),
   );
+  closeSession = async () => {
+    const cleanup = (...args) =>
+      executeFile(rex, ["--autostart=false", "-S", endpoint, ...args], {
+        cwd: root,
+        env,
+        timeout: 6000,
+      });
+    await cleanup("kill", session.session_id);
+    const { stdout } = await cleanup("list", "--json");
+    if (
+      JSON.parse(stdout).sessions.some(
+        (s) => s.session_id === session.session_id,
+      )
+    )
+      throw new Error("The disposable Rex session is still open.");
+    closeSession = undefined;
+  };
   const sessionView = await request("session", "inspect", session.session_id);
   const origin = sessionView.windows.find(
     (w) => w.window_id === sessionView.active_window_id,
@@ -397,20 +423,30 @@ try {
       async () => (await screen()).includes("matches"),
       "picker results",
     );
-    if (mentionedDemo) await frame("mentioned-native", /API request handler/i);
-    await keys("left");
-    for (const letter of mentionedDemo ? "handler" : "server") {
-      await keys(letter);
-      if (mentionedDemo) await delay(140);
+    if (mentionedDemo) {
+      await waitFor(
+        async () =>
+          (await screen()).includes(
+            `${mentionCount} of ${mentionCount} matches`,
+          ),
+        "the full mentioned-file list",
+      );
+      await frame("mentioned-native", /Release checklist/i);
+      await scrollToMention(() => keys("down"), delay);
+      await waitFor(
+        async () => (await screen()).includes(`› ${selectedMention}`),
+        selectedMention,
+      );
+      await frame("mentioned-selection-native", /API request handler/i);
+    } else {
+      await keys("left");
+      for (const letter of "server") await keys(letter);
+      await waitFor(
+        async () => (await screen()).includes("src/server.go"),
+        "search result",
+      );
+      await frame("quick-open-search", /server\.go/i);
     }
-    await waitFor(
-      async () => (await screen()).includes("src/server.go"),
-      "search result",
-    );
-    await frame(
-      mentionedDemo ? "mentioned-search-native" : "quick-open-search",
-      /server\.go/i,
-    );
     await keys("enter");
     await waitFor(
       async () => (await screen()).includes("Select a viewer"),
@@ -668,7 +704,7 @@ try {
           finderDemo
             ? "quick-open-finder.mp4"
             : mentionedDemo
-              ? "mobile-focus.mp4"
+              ? "mentioned-mac.mp4"
               : "quick-open-demo.mp4",
         ),
       ],
@@ -701,6 +737,7 @@ try {
       return JSON.stringify(view).includes("Quick Open File — src/server.go");
     }, "bat preview in the originating window");
     await frame("quick-open-preview", /Quick Open File.*server\.go/i);
+    await closeSession();
     await stop(desktop);
     await stop(server);
     await mkdir(output, { recursive: true });
@@ -725,10 +762,15 @@ try {
         () => {},
       );
     }
-    await stop(desktop);
-    await stop(server);
-    if (root && (saved || finderDemo))
-      await rm(root, { recursive: true, force: true });
+    try {
+      if (server?.exitCode === null && server.signalCode === null)
+        await closeSession?.();
+    } finally {
+      await stop(desktop);
+      await stop(server);
+      if (root && (saved || finderDemo))
+        await rm(root, { recursive: true, force: true });
+    }
   } finally {
     await rmdir(lock);
   }

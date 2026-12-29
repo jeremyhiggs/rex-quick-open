@@ -119,6 +119,7 @@ run = [
   "oxlint scripts skills",
   "node --check scripts/capture-demo.mjs",
   "node --check scripts/capture-mobile-focus.mjs",
+  "node --check scripts/mentioned-demo.mjs",
   "node --check skills/rex-block-capture/scripts/record-rex-viewport.mjs",
   "markdownlint-cli2",
   'lua-language-server --configpath "$(pwd)/.luarc.json" --check cmd/rex-quick-open/rex --checklevel Warning',
@@ -154,3 +155,8 @@ run = "node scripts/capture-demo.mjs"
 description = "Test mobile picker focus and save Rex block screenshots"
 depends = ["build"]
 run = "node scripts/capture-mobile-focus.mjs"
+
+[tasks."capture:mentioned"]
+description = "Record Mentioned File at iPhone and Linux desktop sizes"
+depends = ["build"]
+run = "node scripts/capture-mobile-focus.mjs --video"

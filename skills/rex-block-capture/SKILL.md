@@ -15,10 +15,10 @@ block's usable area and character cell size, then resize the Rex block to the
 matching columns and rows. Run the interaction at each target size so the
 layout and shortcuts can adapt. Save screenshots separately.
 
-Show the real workflow. Open the picker, type a query, choose a viewer, and
-show what happens when you close the picker. Check the block state and focus
-in Rex. Check the video size. Play the clip and check that the text and each
-step are clear.
+Show the real workflow. Open the picker and use the controls the demo covers
+to reach a result. Choose a viewer and show what happens when you close the
+picker. Check the block state and focus in Rex. Check the video size, then
+play the clip to check the text and each step.
 
 Save the files, then close each test session with `rex kill SESSION`. Include
 sessions you used to run checks. Add `-S HOST` for a remote session, then run
@@ -30,8 +30,9 @@ For a browser capture, import `recordViewport` from the bundled
 Chrome, and FFmpeg.
 
 Pass an MP4 path as `video` and set `width` and `height` for the target size.
-The default is 430 × 932. You can set `sessionTitle` and `blockTitle` for the
-demo. The callback receives the viewport size, the block's columns and rows,
-and two functions. Call `render(html, overlay)` with live HTML from Rex.
+The default is 430 × 932. Set `mobile: false` for a desktop viewport. You can
+set `sessionTitle` and `blockTitle` for the demo. The callback receives the
+viewport size, terminal and block dimensions, and two functions.
+Call `render(html, overlay)` with live HTML from Rex.
 Set `overlay` to true for the block in front. Call `captureStill(file)` to
 save a PNG. Drive the Rex actions from the callback while the recorder runs.

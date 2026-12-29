@@ -171,45 +171,60 @@ func sameProcessUser(status string) bool {
 }
 
 func codexResumeThread(argv []string) (thread string, resumed, allowReported bool) {
-	if len(argv) < 2 || filepath.Base(argv[0]) != "codex" || argv[1] != "resume" {
+	if len(argv) < 2 || filepath.Base(argv[0]) != "codex" {
 		return "", false, false
 	}
-	var last bool
-	for _, arg := range argv[2:] {
-		option, _, _ := strings.Cut(arg, "=")
+	var last, override, seenOperand bool
+	for args := argv[1:]; len(args) > 0; args = args[1:] {
+		arg := args[0]
+		if !resumed && arg == "resume" {
+			resumed = true
+			continue
+		}
+		option, _, inline := strings.Cut(arg, "=")
 		switch option {
 		case "--last":
+			if !resumed {
+				return "", false, false
+			}
 			last = true
-		case "--cd", "--worktree", "--remote", "--cloud":
-			return "", true, false
-		}
-		if strings.HasPrefix(option, "-C") {
-			return "", true, false
-		}
-	}
-	if last {
-		return "", true, true
-	}
-	for args := argv[2:]; len(args) > 0; args = args[1:] {
-		arg := args[0]
-		if codexThreadID.MatchString(arg) {
-			return strings.ToLower(arg), true, true
-		}
-		switch option, _, inline := strings.Cut(arg, "="); option {
-		case "--sandbox", "-s", "--ask-for-approval", "-a",
-			"--config", "-c", "--model", "-m", "--profile", "-p":
-			if !inline {
-				if len(args) < 2 {
-					return "", true, true
-				}
+		case "--worktree", "--cloud":
+			override = true
+		case "--cd", "-C", "--remote":
+			override = true
+			if !inline && len(args) > 1 {
 				args = args[1:]
 			}
-		case "--no-alt-screen", "--all":
+		case "--sandbox", "-s", "--ask-for-approval", "-a",
+			"--config", "-c", "--model", "-m", "--profile", "-p",
+			"--enable", "--disable", "--add-dir", "--local-provider", "--remote-auth-token-env", "--env",
+			"--image", "-i":
+			if !inline && len(args) > 1 {
+				args = args[1:]
+			}
+		case "--no-alt-screen", "--no-daemon", "--all", "--include-non-interactive",
+			"--search", "--oss", "--strict-config", "--approve-for-me",
+			"--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust":
 		default:
-			return "", true, true
+			if strings.HasPrefix(option, "-C") {
+				override = true
+			} else if !resumed {
+				return "", false, false
+			} else if !seenOperand {
+				if codexThreadID.MatchString(arg) {
+					thread = strings.ToLower(arg)
+				}
+				seenOperand = true
+			}
 		}
 	}
-	return "", true, true
+	if !resumed || override {
+		return "", resumed, false
+	}
+	if last {
+		thread = ""
+	}
+	return thread, true, true
 }
 
 func readCodexContext(input io.Reader, thread string) codexContext {

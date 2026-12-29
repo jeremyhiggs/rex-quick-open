@@ -129,11 +129,11 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		candidates := terminalMentions(string(data))
+		var saved []mentionCandidate
 		if len(args) == 4 {
-			candidates = append(candidates, codexMentionLinks(args[3])...)
+			saved = codexMentionLinks(args[3])
 		}
-		return jsonOut(mentionedFiles(args[1], args[2], candidates, paths(inventory)))
+		return jsonOut(mentionedFiles(args[1], args[2], terminalMentions(string(data)), saved, paths(inventory)))
 	case "file-path", "preview-path", "viewers", "viewer-menu", "preview", "reveal",
 		"linked-path", "linked-viewers", "linked-viewer-menu", "linked-preview", "linked-reveal":
 		return runFileCommand(ctx, args)

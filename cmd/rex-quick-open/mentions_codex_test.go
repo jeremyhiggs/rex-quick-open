@@ -30,17 +30,18 @@ func TestCodexMentionsReadOnlyLinksFromMatchingAssistantMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	files := []string{"README.md", "docs/Installation & setup.md", "ignored.md"}
+	files := []string{"README.md", "docs/Installation & setup.md", "ignored.md", "recent.md"}
 	for _, name := range files {
 		put(t, root, name)
 	}
 	put(t, root, "dist/demo (phone).mp4")
-	links := append(terminalMentions("<div>README.md:10</div>"), codexMentionLinks(thread)...)
-	got := mentionedFiles(root, root, links, files)
+	pane := terminalMentions("<div>README.md:10\nrecent.md</div>")
+	got := mentionedFiles(root, root, pane, codexMentionLinks(thread), files)
 	want := []fileMention{
+		{Path: "recent.md"},
+		{Path: "README.md", Title: "the readme", StartLine: 10},
 		{Path: "dist/demo (phone).mp4", Title: "Recording & screenshots", Linked: true},
 		{Path: "docs/Installation & setup.md", Title: "installation", StartLine: 96},
-		{Path: "README.md", Title: "the readme", StartLine: 10},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("Codex references = %+v, want %+v", got, want)
@@ -52,10 +53,14 @@ func TestCodexMentionsReadOnlyLinksFromMatchingAssistantMessages(t *testing.T) {
 
 func TestResumedCodexUsesLatestRecordedCheckout(t *testing.T) {
 	const thread = "00000000-0000-7000-8000-000000000001"
-	args := []string{"codex", "resume", "--sandbox", "workspace-write",
-		"--ask-for-approval", "on-request", "--no-alt-screen", thread}
-	if got, resumed, _ := codexResumeThread(args); got != thread || !resumed {
-		t.Fatalf("resume thread = %q, resumed = %v, want %q and true", got, resumed, thread)
+	for _, args := range [][]string{
+		{"codex", "resume", "--sandbox", "workspace-write", "--ask-for-approval", "on-request", "--no-alt-screen", thread},
+		{"codex", "--no-alt-screen", "--model", "sample", "resume", thread},
+		{"codex", "--model", "resume", "--no-alt-screen", "resume", thread},
+	} {
+		if got, resumed, _ := codexResumeThread(args); got != thread || !resumed {
+			t.Fatalf("resume thread for %v = %q, resumed = %v, want %q and true", args, got, resumed, thread)
+		}
 	}
 	for _, test := range []struct {
 		args          []string
@@ -67,6 +72,9 @@ func TestResumedCodexUsesLatestRecordedCheckout(t *testing.T) {
 		{[]string{"codex", "resume", thread, "--cd=/another-checkout"}, true, false},
 		{[]string{"codex", "resume", "-C/another-checkout", thread}, true, false},
 		{[]string{"codex", "resume", "--remote", "unix:///example", thread}, true, false},
+		{[]string{"codex", "--cd", "/another-checkout", "resume", thread}, true, false},
+		{[]string{"codex", "-C/another-checkout", "--model=sample", "resume", thread}, true, false},
+		{[]string{"codex", "--model", "resume", thread}, false, false},
 		{[]string{"codex", "resume", "--profile", thread}, true, true},
 		{[]string{"another-program", "resume", thread}, false, false},
 	} {

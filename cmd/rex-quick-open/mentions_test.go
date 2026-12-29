@@ -44,7 +44,7 @@ func TestMentionedFilesUseTerminalOrderAndWorktreePaths(t *testing.T) {
 		{Path: "README.md", Title: "Start here", StartLine: 12},
 		{Path: "src/main.go", StartLine: 4},
 	}
-	if got := mentionedFiles(root, cwd, terminalMentions(capture), inventory); !slices.Equal(got, want) {
+	if got := mentionedFiles(root, cwd, terminalMentions(capture), nil, inventory); !slices.Equal(got, want) {
 		t.Fatalf("mentions = %+v, want %+v", got, want)
 	}
 }
@@ -70,8 +70,36 @@ func TestMentionsAcceptExplicitLinksToIgnoredWorktreeFiles(t *testing.T) {
 		{Path: "dist/capture (phone).png", Title: "Phone capture", Linked: true},
 		{Path: "dist/movie.mp4", Title: "Dist movie", Linked: true},
 	}
-	if got := mentionedFiles(root, root, terminalMentions(capture), nil); !slices.Equal(got, want) {
+	if got := mentionedFiles(root, root, terminalMentions(capture), nil, nil); !slices.Equal(got, want) {
 		t.Fatalf("ignored references = %+v, want %+v", got, want)
+	}
+}
+
+func TestCompilerDiagnosticsPreserveLineNumbers(t *testing.T) {
+	root := t.TempDir()
+	files := []string{"src/main.go", "literal:7:"}
+	for _, name := range files {
+		put(t, root, name)
+	}
+	capture := "src/main.go:12: undefined\nsrc/main.go:34:2: missing\nliteral:7:"
+	want := []fileMention{{Path: "literal:7:"}, {Path: "src/main.go", StartLine: 34}, {Path: "src/main.go", StartLine: 12}}
+	if got := mentionedFiles(root, root, terminalMentions(capture), nil, files); !slices.Equal(got, want) {
+		t.Fatalf("diagnostic references = %+v, want %+v", got, want)
+	}
+}
+
+func TestFileURLRejectsInvalidUTF8Path(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("fixture requires a filesystem that permits arbitrary path bytes")
+	}
+	root := t.TempDir()
+	invalid, valid := "sample\xff.png", "sample�.png"
+	put(t, root, invalid)
+	put(t, root, valid)
+	link := (&url.URL{Scheme: "file", Path: filepath.Join(root, invalid)}).String()
+	candidates := terminalMentions("[image](" + link + ")")
+	if got := mentionedFiles(root, root, candidates, nil, []string{valid}); len(got) != 0 {
+		t.Fatalf("an invalid filename became a file reference: %+v", got)
 	}
 }
 

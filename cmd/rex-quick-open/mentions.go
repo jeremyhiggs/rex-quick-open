@@ -31,7 +31,7 @@ var terminalTag = regexp.MustCompile(`<[^>]*>`)
 var markdownLinkStart = regexp.MustCompile(`\[([^\]\n]*)\]\(`)
 var referenceToken = regexp.MustCompile(`\x00([0-9]+)\x00|` + markdownLinkStart.String() + `|` +
 	"`([^`\n]+)`|" + `"([^"\n]+)"|'([^'\n]+)'|[^\s\x00` + "`" + `"']+`)
-var referenceLine = regexp.MustCompile(`(?i)(?:#L([0-9]+)(?:-L?([0-9]+))?|:([0-9]+)(?:-([0-9]+)|:[0-9]+)?)$`)
+var referenceLine = regexp.MustCompile(`(?i)(?:#L([0-9]+)(?:-L?([0-9]+))?|:([0-9]+)(?:-([0-9]+)|:[0-9]+)?:?)$`)
 
 func linkedFile(root, relative string) (string, error) {
 	if gitMetadataPath(relative) {
@@ -57,7 +57,7 @@ func gitMetadataPath(path string) bool {
 	})
 }
 
-func mentionedFiles(root, cwd string, candidates []mentionCandidate, files []string) []fileMention {
+func mentionedFiles(root, cwd string, pane, saved []mentionCandidate, files []string) []fileMention {
 	inventory := make(map[string]struct{}, len(files))
 	for _, name := range files {
 		if utf8.ValidString(name) {
@@ -70,6 +70,9 @@ func mentionedFiles(root, cwd string, candidates []mentionCandidate, files []str
 	}
 	available := make(map[string]bool)
 	match := func(value string, link bool) (string, bool) {
+		if !utf8.ValidString(value) {
+			return "", false
+		}
 		path := filepath.FromSlash(value)
 		absolute := filepath.IsAbs(path)
 		for _, base := range bases {
@@ -109,7 +112,8 @@ func mentionedFiles(root, cwd string, candidates []mentionCandidate, files []str
 		start, end int
 	}
 	seen := make(map[location]int)
-	for _, candidate := range slices.Backward(candidates) {
+	// Keep the pane's order. Saved links fill in missing titles and paths.
+	for _, candidate := range slices.Backward(slices.Concat(saved, pane)) {
 		ref := resolveMention(candidate.value, host, func(path string) (string, bool) {
 			return match(path, candidate.explicit)
 		})

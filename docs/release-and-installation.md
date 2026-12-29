@@ -33,7 +33,7 @@ Reuse the same pinned actions and two policy scripts across projects:
   compare the version at the event's base commit with the current value. Detection
   must handle multi-commit pushes, not just `HEAD~1` or the last published tag.
   Set `VERSION_FILE` to `package.json` for TypeScript projects and install jq
-  in the package job. CI reads its `version` field or a plain text version file.
+  in the release plan job. CI reads its `version` field or a plain text version file.
   It never updates the version or changelog.
 - [release-state.sh](../scripts/release-state.sh) uses native Git and GitHub CLI.
   It accepts a new tag or an identical lightweight tag, rejects a conflicting
@@ -44,26 +44,57 @@ Use Changelog Reader with `validation_level: error`. Keep the one-line
 `release:check-notes` task because the reader accepts an empty entry.
 Each project owns its build matrix, artifact names and native smoke tests.
 
-### GitHub Actions
+### Pre-merge verification
 
-The [CI workflow](../.github/workflows/ci.yml) follows this sequence:
+[CI](../.github/workflows/ci.yml) tests all four builds before each PR can merge.
+You can keep the same version. Bump it to ship a release from `main`.
 
-1. Package the commit on a fresh GitHub-hosted runner with read-only
-   repository permissions. Install only the build tools. Do not restore a mise cache.
-2. Build standalone AMD64 and ARM64 binaries for macOS and Linux
-   with CGO disabled. Generate [SHA256SUMS](../scripts/release-assets.sh)
-   and upload the binaries and manifest as one artifact.
-3. Run formatting checks, lint, tests, builds and benchmarks on all four
-   native platforms. Pin tools in [mise.toml](../mise.toml) and actions to commit SHAs.
-4. Each validation runner downloads the same artifact by ID, checks the
-   manifest and runs its native binary to verify the embedded version.
-   The Apple Silicon runner also verifies the ad-hoc signature.
-5. In a separate job with contents-write and attestation-read permissions, install only the pinned
-   GitHub CLI. Download that artifact by ID
-   and verify its checksums. Push the lightweight `vX.Y.Z` tag for the tested
-   commit without forcing. Git rejects an existing tag with a different target.
-   Use [GH Release](https://github.com/softprops/action-gh-release) to upload the
-   verified assets to a draft and publish it with the changelog notes.
+1. Push the change. Linux AMD64 and Intel macOS run validation and benchmarks.
+   Linux also builds all four targets. The release plan checks the version.
+   A version increase triggers the changelog check and dependency audit.
+2. When the PR is ready, open its latest **CI** run. Check the commit and
+   review any workflow changes. Choose **Review deployments**, select
+   **pre-merge-verification**, then choose **Approve and deploy**.
+   This lets the package job start. It publishes nothing.
+3. A fresh Linux runner builds the four binaries and their
+   [checksums](../scripts/release-assets.sh) with the pinned Go toolchain.
+   Each native runner downloads the same artifact by ID, checks the manifest,
+   runs the CLI and verifies its version and skill output. Apple Silicon also
+   checks the ad hoc signature.
+4. Wait for `merge-readiness`. It requires success from validation, the release
+   plan, approval, packaging and all native checks. Each push cancels the old
+   PR run and requires fresh approval. Update the branch if `main` advances.
+
+| Native check | AMD64            | ARM64              |
+| ------------ | ---------------- | ------------------ |
+| Linux        | `ubuntu-24.04`   | `ubuntu-24.04-arm` |
+| macOS        | `macos-15-intel` | `macos-15`         |
+
+If a runner never starts, check the job annotations. Retry just that job
+on the latest PR run. If a test fails, fix the issue in the PR. A separate
+**Run workflow** run can test packages but cannot clear the PR check.
+
+#### Repository settings
+
+- In **Settings → Environments**, create `pre-merge-verification`.
+  Set the maintainer as a required reviewer. Allow self-review, disable
+  administrator bypass and add no secrets. Only the approval job uses this
+  environment. It waits before GitHub assigns a runner.
+- In **Settings → Rules → Rulesets**, target `main` with an active branch
+  ruleset. Require `merge-readiness` from GitHub Actions, require branches
+  to be up to date and leave the bypass list empty. Keep the existing PR rule.
+  Check these settings before adopting the workflow in another repository.
+
+### Publication
+
+On a version-bump push to `main`, CI validates the merged commit and repeats
+packaging and native checks on fresh runners. It does not reuse PR artifacts.
+An unchanged version skips packaging and publication on `main`.
+
+Only the publish job has write access. It downloads the verified artifact by ID,
+checks the manifest and pushes the lightweight `vX.Y.Z` tag without force.
+Git rejects a tag that points elsewhere. [GH Release](https://github.com/softprops/action-gh-release)
+uploads the binaries and checksums to a draft and publishes the changelog notes.
 
 GitHub is the sole publisher of official binaries. Local cross-builds are
 preflight checks, not release artifacts. Enable

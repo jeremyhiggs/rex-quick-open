@@ -637,6 +637,13 @@ assert(#performed == attempts + 3 and performed[#performed] == "session.select")
 assert(server_focus == "origin" and selected_tab == "origin", "dismissal focuses and selects the originating pane")
 closed[mobile_preview.block_id] = true
 
+platform = "macos"
+local desktop_picker = actions.quick_open_file(ctx, {})
+launch_request.picker_id, launch_request.mobile = desktop_picker.block_id, nil
+server_focus = "sibling"
+actions.quick_open_backend({}, launch_request)
+assert(server_focus == "origin" and #performed == attempts + 3, "desktop dismissal restores the original pane")
+
 local request = { operation = "picker_prepare", session_id = "session", block_id = "origin" }
 local prepared = actions.quick_open_backend({}, request)
 assert(prepared.root == root and prepared.host == "host")
@@ -644,7 +651,7 @@ local sibling = actions.quick_open_file({ session_id = "session", block_id = "si
 assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
 local replacement = actions.quick_open_file({ session_id = "session", block_id = "origin" }, {})
 assert(
-	closed[mobile_picker.block_id] and not closed[replacement.block_id],
+	closed[desktop_picker.block_id] and not closed[replacement.block_id],
 	"reopen retires the old picker after reload"
 )
 assert(not closed[sibling.block_id], "reopen keeps the sibling terminal's picker")
@@ -716,6 +723,7 @@ local block_types, timers = {}, {}
 local queries, opened_files = {}, {}
 local detached = 0
 local preview_focus_calls = 0
+local dismiss_focus_calls = 0
 local attachment_required, session_attached = false, false
 local preview_error, on_detach, on_refresh, on_prepare
 local picker_root = root
@@ -771,6 +779,8 @@ rex = {
 			if args.preview_id then
 				preview_focus_calls = preview_focus_calls + 1
 				assert(args.preview_id == "preview" and detached == #opened_files)
+			else
+				dismiss_focus_calls = dismiss_focus_calls + 1
 			end
 			return { result = {} }
 		end
@@ -891,7 +901,7 @@ on_detach = nil
 local picked = selection(picker)
 assert(opened_files[1].path == hidden and opened_files[1].viewer == "rex" and picked.path == hidden)
 assert(detached == 1 and #opened_files == 1, "repeated Enter while dismissing must open only one preview")
-assert(preview_focus_calls == 0, "desktop previews use server focus from launch")
+assert(preview_focus_calls == 0 and dismiss_focus_calls == 0, "desktop previews use server focus from launch")
 picker.options.mobile = true
 picker.options.query = "hid"
 reopen()
@@ -935,8 +945,10 @@ assert(picker.cache.matches[1].path == "file51" and #picker.cache.matches == 1)
 block_type.key(picker, { key = "up" })
 timers[3]()
 assert(picker.cache.matches[picker.cache.index].path == "file50")
+picker.options.mobile = false
 block_type.key(picker, { key = "esc" })
-assert(detached == 4, "Esc on the search screen dismisses the picker")
+assert(detached == 4 and dismiss_focus_calls == 1, "Esc dismisses the search and refocuses the desktop origin")
+picker.options.mobile = true
 
 timers = {}
 picker.cache = {}
@@ -954,6 +966,8 @@ block_type.create(picker)
 timers[1]()
 block_type.key(picker, { key = "left" })
 assert(picker.cache.field.last_key == "left" and detached == 5, "Left in search goes to the field")
+block_type.key(picker, { key = "right" })
+assert(picker.cache.field.last_key == "right" and detached == 5, "Right in search goes to the field")
 block_type.key(picker, { key = "enter" })
 assert(picker.cache.menu)
 block_type.key(picker, { key = "left" })
@@ -963,9 +977,14 @@ assert(picker.cache.menu)
 block_type.key(picker, { key = "q", text = "q" })
 assert(detached == 6, "q in the viewer menu dismisses the picker")
 reopen()
+block_type.key(picker, { key = "down" })
 block_type.key(picker, { key = "enter" })
+local focus_before = dismiss_focus_calls
 block_type.key(picker, { key = "esc" })
-assert(detached == 7, "Esc in the viewer menu dismisses the picker")
+assert(not picker.cache.menu and picker.cache.field.text == "hid" and picker.cache.index == 2)
+assert(detached == 6 and dismiss_focus_calls == focus_before, "Esc backs out of the menu without moving focus")
+block_type.key(picker, { key = "esc" })
+assert(detached == 7 and dismiss_focus_calls == focus_before + 1, "Esc at the top level restores the mobile origin")
 reopen()
 block_type.key(picker, { key = "enter" })
 block_type.key(picker, { key = "ctrl+q" })

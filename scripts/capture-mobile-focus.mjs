@@ -162,6 +162,11 @@ async function capture(work, rx) {
     rx("send-key", ...blockArgs(block), "--action", "press", name);
   const shown = (block, text) =>
     waitFor(async () => (await screen(block)).includes(text), text);
+  const backToSearch = async (block) => {
+    await key(block, "esc");
+    await shown(block, "matches");
+    assert.equal((await view()).focused_block_id, block);
+  };
   const frame = async (block, name, title, width = 430, height = 680) =>
     screenshot(work, name, await screen(block, "html"), title, width, height);
 
@@ -235,6 +240,7 @@ async function capture(work, rx) {
           await key(picker, "enter");
           await shown(picker, "Select a viewer");
           await delay(1400);
+          await backToSearch(picker);
           active = origin;
           await key(picker, "esc");
           await restored();
@@ -268,7 +274,9 @@ async function capture(work, rx) {
   await resize(picker, 43, 25);
   await key(picker, "enter");
   await shown(picker, "Select a viewer");
+  await shown(picker, "Esc/← Back");
   await frame(picker, "03-viewers", "Quick Open Mentioned File");
+  await backToSearch(picker);
   await key(picker, "esc");
   await restored();
   await frame(origin, "04-restored", "Agent terminal");

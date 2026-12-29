@@ -117,7 +117,7 @@ local function draw(self, frame)
 	local hints = "Esc/Ctrl+Q/q Close"
 	if menu then
 		frame:print(1, 1, heading("Open with · " .. one_line(file_label(menu.file, self.options.mentioned))))
-		hints = "↑↓ Select  ·  Enter Confirm  ·  ← Back  ·  Esc/q Close"
+		hints = "↑↓ Select  ·  Enter Confirm  ·  Esc/← Back  ·  Ctrl+Q/q Close"
 	elseif cache.field then
 		frame:field(cache.field, 1, 1)
 		local enter = self.options.viewer and "Preview" or "Open with"
@@ -148,7 +148,12 @@ local function draw(self, frame)
 	end
 	if frame.height > 2 then
 		if cache.field and frame.width < 69 then
-			hints = menu and "↑↓ · Enter · ← Back · Esc/q Close" or "↑↓ · Enter · Esc/Ctrl+Q Close"
+			if menu then
+				hints = frame.width >= 41 and "↑↓ · Enter · Esc/← Back · Ctrl+Q/q Close"
+					or "Esc Back · Ctrl+Q/q Close"
+			else
+				hints = "↑↓ · Enter · Esc/Ctrl+Q Close"
+			end
 		end
 		frame:print(1, frame.height, muted(hints))
 	end
@@ -180,11 +185,11 @@ local function dismiss(self, preview)
 		if self.options.mentioned then
 			backend(self, "picker_forget_mentions", {})
 		end
-		if self.options.mobile then
+		if self.options.mobile or not preview then
 			backend(self, "picker_focus", {
 				preview_id = preview and preview.block_id,
 				viewer = preview and preview.viewer,
-				mobile = true,
+				mobile = self.options.mobile,
 			})
 		end
 	else
@@ -337,6 +342,10 @@ local function key(self, event)
 	end
 	local menu = cache.menu
 	local list = menu or cache
+	if menu and (event.key == "esc" or event.key == "left") then
+		cache.menu = nil
+		return
+	end
 	if event.key == "esc" or event.key == "ctrl+q" or (event.key == "q" and (menu or not cache.field)) then
 		dismiss(self)
 		return
@@ -361,9 +370,7 @@ local function key(self, event)
 			list.index = math.max(1, math.min(#entries, index))
 		end
 	elseif menu then
-		if event.key == "left" then
-			cache.menu = nil
-		end
+		return
 	elseif event.key == "pageup" then
 		if cache.offset > 0 then
 			search(self, cache.offset - page_size)

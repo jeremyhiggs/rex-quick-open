@@ -11,6 +11,7 @@ import (
 )
 
 const pickerConfigReport = `module=$(sed -n 's/.*module = "\([^"]*\)".*/\1/p' "$3")
+test -s "${3%/*}/$module.lua" || exit 1
 printf '{"plugins":[{"name":"quick-open-picker","module":"%s","enabled":true}]}\n' "$module"
 `
 
@@ -137,6 +138,30 @@ assert(actions > 0 and bindings > 0 and plugins == 1)
 	if err != nil || !bytes.Equal(data, pickerPlugin) {
 		t.Fatal("register did not install the embedded picker")
 	}
+	t.Run("config symlink", func(t *testing.T) {
+		dotfiles := t.TempDir()
+		target := filepath.Join(dotfiles, "init.lua")
+		if err := os.WriteFile(target, []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(root, "linked.lua")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		if err := register([]string{"--config", link}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.Readlink(link); err != nil || got != target {
+			t.Fatalf("config link = %q, %v", got, err)
+		}
+		if data, err := os.ReadFile(target); err != nil ||
+			!bytes.HasPrefix(data, []byte(original)) || !bytes.Contains(data, []byte(guardedRegistration)) {
+			t.Fatalf("registration was not written through the symlink: %v", err)
+		}
+		if misplaced, err := filepath.Glob(filepath.Join(dotfiles, "rex_quick_open_picker_*.lua")); err != nil || len(misplaced) != 0 {
+			t.Fatalf("picker modules in symlink target directory: %v, %v", misplaced, err)
+		}
+	})
 	before, err := os.ReadFile(config)
 	if err != nil {
 		t.Fatal(err)
@@ -254,6 +279,26 @@ exit 1
 	}
 	if _, err := os.Stat(filepath.Dir(config)); !os.IsNotExist(err) {
 		t.Fatalf("registration created the config directory before checking the server: %v", err)
+	}
+	const original = "-- existing Rex config\n"
+	if err := os.MkdirAll(filepath.Dir(config), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("REX_TEST_SERVER_VERSION", "v1.1.0-preview.1+sample")
+	if err := run([]string{"register"}); err == nil || !strings.Contains(err.Error(), minimumRexServerPreview) {
+		t.Fatalf("expected rejection of preview 1 with a compatible CLI, got %v", err)
+	}
+	if data, err := os.ReadFile(config); err != nil || string(data) != original {
+		t.Fatal("registration changed the config for preview 1")
+	}
+	if entries, err := os.ReadDir(filepath.Dir(config)); err != nil || len(entries) != 1 {
+		t.Fatalf("registration added files for preview 1: %v, %v", entries, err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("registration attempted a reload on preview 1: %v", err)
 	}
 	t.Setenv("REX_TEST_SERVER_VERSION", "1.1.0-preview.2")
 	if err := run([]string{"register"}); err != nil {

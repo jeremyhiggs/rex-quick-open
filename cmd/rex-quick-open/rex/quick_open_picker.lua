@@ -17,14 +17,14 @@ local function one_line(text)
 	return text:gsub("[%z\1-\31\127]", " ")
 end
 
-local function file_label(file)
+local function file_label(file, mentioned)
 	local path = file.path
 	if file.end_line then
 		path = string.format("%s:%d-%d", path, file.start_line, file.end_line)
 	elseif file.start_line then
 		path = string.format("%s:%d", path, file.start_line)
 	end
-	return file.title and (file.title .. " · " .. path) or path
+	return mentioned and file.title and (file.title .. " · " .. path) or path
 end
 
 local function update_results(self, result, last_row)
@@ -114,9 +114,9 @@ local function draw(self, frame)
 	if cache.refreshing and not menu then
 		status = "Refreshing…"
 	end
-	local hints
+	local hints = "Esc/Ctrl+Q/q Close"
 	if menu then
-		frame:print(1, 1, heading("Open with · " .. one_line(file_label(menu.file))))
+		frame:print(1, 1, heading("Open with · " .. one_line(file_label(menu.file, self.options.mentioned))))
 		hints = "↑↓ Select  ·  Enter Confirm  ·  ← Back  ·  Esc/q Close"
 	elseif cache.field then
 		frame:field(cache.field, 1, 1)
@@ -131,7 +131,7 @@ local function draw(self, frame)
 	local first = math.max(1, (list.index or 1) - rows + 1)
 	for i = first, math.min(#entries, first + rows - 1) do
 		local entry = entries[i]
-		local label = menu and entry.title or file_label(entry)
+		local label = menu and entry.title or file_label(entry, self.options.mentioned)
 		if entry.reason then
 			label = label .. " · " .. entry.reason
 		end
@@ -146,8 +146,8 @@ local function draw(self, frame)
 			frame:print(1, row, "  " .. label)
 		end
 	end
-	if cache.field and frame.height > 2 then
-		if frame.width < 69 then
+	if frame.height > 2 then
+		if cache.field and frame.width < 69 then
 			hints = menu and "↑↓ · Enter · ← Back · Esc/q Close" or "↑↓ · Enter · Esc/Ctrl+Q Close"
 		end
 		frame:print(1, frame.height, muted(hints))
@@ -346,7 +346,9 @@ local function key(self, event)
 	end
 	cache.path_error = nil
 	if event.key == "enter" then
-		confirm(self)
+		if not (cache.refreshing and self.options.mentioned) then
+			confirm(self)
+		end
 	elseif event.key == "up" or event.key == "down" then
 		local entries = menu and menu.choices or cache.matches
 		local step = event.key == "up" and -1 or 1
@@ -386,11 +388,15 @@ local function key(self, event)
 		if cache.dismissed then
 			return
 		end
-		if mentioned and result then
-			if result.root == cache.root then
+		if mentioned then
+			if result and result.root == cache.root then
 				search(self, cache.offset)
 			else
-				cache.status = "Reopen Quick Open to load the current worktree"
+				cache.revision = cache.revision + 1
+				cache.matches, cache.index, cache.offset, cache.count = {}, 1, 0, 0
+				cache.field, cache.menu = nil, nil
+				cache.status = result and "Reopen Quick Open to load the current worktree"
+					or one_line(err) .. " · Reopen Quick Open"
 			end
 		elseif revision == cache.revision then
 			if result then
@@ -429,6 +435,13 @@ rex.block_type({
 	draw = draw,
 	key = key,
 	methods = {
+		origin = {
+			description = "Return the original terminal block ID.",
+			args = {},
+			run = function(self)
+				return { origin = self.options.origin }
+			end,
+		},
 		selection = {
 			description = "Return the last confirmed file selection as location metadata.",
 			args = {},

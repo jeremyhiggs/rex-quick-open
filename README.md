@@ -73,10 +73,10 @@ Verify the binary before copying it. See [remote host setup](cmd/rex-quick-open/
 
 ## Usage
 
-From a Git checkout, run `rex-quick-open open` or invoke **Quick Open File**
-from the Rex command palette. On iPhone and iPad, the picker opens in a
-temporary tab that closes when you dismiss it or open a file. On desktop, it
-opens above the terminal in a floating pane.
+From a Git checkout, choose **Quick Open File** in the Rex command palette.
+On iPhone and iPad, the palette opens a temporary tab that closes when you
+dismiss it or open a file. On desktop, the palette opens a floating pane above
+the terminal. The `rex-quick-open open` CLI also opens a floating pane.
 Type to search the entire index. Results update when the background scan finishes.
 
 ![File search with the selected match highlighted](docs/assets/quick-open-search.png)
@@ -113,8 +113,8 @@ output from Claude Code, Antigravity, and OpenCode. It shows link titles when
 available and searches both titles and paths. Explicit links can open files
 inside the worktree that Git ignores, such as generated screenshots.
 The picker keeps line numbers in the selection metadata. When Rex identifies
-the current Codex thread, the picker also reads links from its saved replies,
-including links that open in the Codex sidebar.
+the current Codex thread, links from saved replies fill in missing titles.
+Links found only in saved replies appear after the pane's results.
 
 Run `rex do quick_open_mentioned_file` to invoke the same action from the CLI.
 
@@ -169,8 +169,9 @@ executable. Press a key to close its image preview.
 Use Rex's Close Pane command, Esc, or `q` to close a Quick Open video.
 Ctrl+C stops playback.
 
-On iPhone and iPad, Quick Open zooms `timg` and `icat` previews. On Linux and
-macOS hosts, these previews refit when the pane changes size.
+When launched from the iPhone or iPad palette, Quick Open zooms `timg` and
+`icat` previews. On Linux and macOS hosts, these previews refit when the pane
+changes size.
 See also [jless](https://jless.io/) and [csvlens](https://github.com/YS-L/csvlens).
 
 ### Command line and agent skill

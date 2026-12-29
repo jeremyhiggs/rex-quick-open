@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -29,6 +30,7 @@ var pickerPlugin []byte
 const pickerPluginName = "quick-open-picker"
 const pickerCreatorName = "com.github.jeremyhiggs.quick-open"
 const minimumRexVersion = "1.1.0"
+const minimumRexServerPreview = minimumRexVersion + "-preview.2"
 
 var rexVersionPattern = regexp.MustCompile(`^v?([0-9]+\.[0-9]+\.[0-9]+)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
 
@@ -36,6 +38,20 @@ func rexVersionSupported(value string) bool {
 	match := rexVersionPattern.FindStringSubmatch(value)
 	// The release number admits its previews. Rex checks Lua block support separately.
 	return match != nil && goversion.Compare("go"+match[1], "go"+minimumRexVersion) >= 0
+}
+
+func rexServerVersionSupported(value string) bool {
+	if !rexVersionSupported(value) {
+		return false
+	}
+	version, _, _ := strings.Cut(strings.TrimPrefix(value, "v"), "+")
+	preview, ok := strings.CutPrefix(version, minimumRexVersion+"-preview.")
+	if !ok {
+		return true
+	}
+	number, _, _ := strings.Cut(preview, ".")
+	build, err := strconv.ParseUint(number, 10, 64)
+	return err == nil && build >= 2
 }
 
 type rexStatus struct {
@@ -163,6 +179,19 @@ func waitForPicker(rexPath string, previousPID int) error {
 	}
 }
 
+func stageConfig(dir, content string) (string, error) {
+	file, err := os.CreateTemp(dir, ".quick-open-*.lua")
+	if err != nil {
+		return "", err
+	}
+	_, writeErr := file.WriteString(content)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		_ = os.Remove(file.Name())
+		return "", err
+	}
+	return file.Name(), nil
+}
+
 func luaString(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`).Replace(s) + `"`
 }
@@ -217,11 +246,20 @@ func register(args []string) error {
 		if err != nil {
 			return err
 		}
+		if !rexServerVersionSupported(status.Version) {
+			return fmt.Errorf("requires Rex Server %s or later, found %q", minimumRexServerPreview, status.Version)
+		}
 		previousPID = status.pickerPID(false)
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
+	configDir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	entry := filepath.Join(configDir, filepath.Base(path))
+	path = entry
 	if resolved, e := filepath.EvalSymlinks(path); e == nil {
 		path = resolved
 	} else if info, statErr := os.Lstat(path); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
@@ -266,7 +304,7 @@ func register(args []string) error {
 		}
 		content = content[:a] + content[b:]
 	}
-	module, err := installPicker(filepath.Dir(path))
+	module, err := installPicker(configDir)
 	if err != nil {
 		return err
 	}
@@ -275,27 +313,28 @@ func register(args []string) error {
 		previousPID = 0
 	}
 	loader := fmt.Sprintf("\n%s\n%s%s%s\nend)()\nsetup({helper = %s, rex = %s, path = %s, config_file = %s, platform = %s})\n%s\nend\n%s\n", start, guard, setup, plugin, luaString(exe), luaString(rexPath), luaString(bin+string(os.PathListSeparator)+os.Getenv("PATH")), luaString(path), luaString(runtime.GOOS), declaration, end)
-	// Write a test config next to the real one. Check it before the swap.
-	candidate, err := os.CreateTemp(filepath.Dir(path), ".quick-open-*.lua")
+	content = strings.TrimRight(content, "\n") + loader
+	// Rex loads modules from the directory of the config entry point.
+	candidate, err := stageConfig(configDir, content)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(candidate.Name())
-	_, writeErr := candidate.WriteString(strings.TrimRight(content, "\n") + loader)
-	closeErr := candidate.Close()
-	if writeErr != nil {
-		return writeErr
+	defer os.Remove(candidate)
+	if err := checkPickerConfig(rexPath, candidate, module); err != nil {
+		return err
 	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if info, e := os.Stat(path); e == nil {
-		if err := os.Chmod(candidate.Name(), info.Mode().Perm()); err != nil {
+	if targetDir := filepath.Dir(path); targetDir != configDir {
+		// Stage the same contents beside the target for an atomic rename.
+		candidate, err = stageConfig(targetDir, content)
+		if err != nil {
 			return err
 		}
+		defer os.Remove(candidate)
 	}
-	if err := checkPickerConfig(rexPath, candidate.Name(), module); err != nil {
-		return err
+	if info, e := os.Stat(path); e == nil {
+		if err := os.Chmod(candidate, info.Mode().Perm()); err != nil {
+			return err
+		}
 	}
 	current, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
@@ -304,7 +343,13 @@ func register(args []string) error {
 	if existed != (err == nil) || !bytes.Equal(current, original) {
 		return errors.New("configuration changed during validation; retry registration")
 	}
-	if err := os.Rename(candidate.Name(), path); err != nil {
+	if existed {
+		resolved, err := filepath.EvalSymlinks(entry)
+		if err != nil || resolved != path {
+			return errors.New("configuration path changed during validation; retry registration")
+		}
+	}
+	if err := os.Rename(candidate, path); err != nil {
 		return err
 	}
 	fmt.Printf("Using existing CLI: %s\nRegistered Quick Open File in %s\n", exe, path)

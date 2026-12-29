@@ -6,6 +6,7 @@ local files = "other.md\0src/main.go\0"
 local next_id = 0
 local options
 local closed = {}
+local picker_origins = {}
 local children = {}
 local no_worktree = false
 local remote_calls = 0
@@ -39,6 +40,7 @@ local function place_picker(args, window)
 	next_id = next_id + 1
 	launched[#launched + 1] = args
 	local block = "picker" .. next_id
+	picker_origins[block] = options.origin
 	server_focus = options.mobile and "origin" or block
 	return { block_ids = { block }, window_id = window }
 end
@@ -244,6 +246,23 @@ rex = {
 		end
 		if method == "block_creator.list" then
 			return catalog
+		end
+		if method == "session.list_blocks" then
+			local blocks = {}
+			for id in pairs(picker_origins) do
+				if not closed[id] then
+					blocks[#blocks + 1] = {
+						block_id = id,
+						flavor = "com.github.jeremyhiggs.quick-open.picker",
+						host_id = "host",
+					}
+				end
+			end
+			return { blocks = blocks }
+		end
+		if method == "block.method" then
+			assert(args.method == "origin" and not closed[args.block_id])
+			return { origin = picker_origins[args.block_id] }
 		end
 		if method == "session.open_items" then
 			native_request = args
@@ -621,7 +640,14 @@ closed[mobile_preview.block_id] = true
 local request = { operation = "picker_prepare", session_id = "session", block_id = "origin" }
 local prepared = actions.quick_open_backend({}, request)
 assert(prepared.root == root and prepared.host == "host")
+local sibling = actions.quick_open_file({ session_id = "session", block_id = "sibling" }, {})
 assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
+local replacement = actions.quick_open_file({ session_id = "session", block_id = "origin" }, {})
+assert(
+	closed[mobile_picker.block_id] and not closed[replacement.block_id],
+	"reopen retires the old picker after reload"
+)
+assert(not closed[sibling.block_id], "reopen keeps the sibling terminal's picker")
 local reloaded_backend = actions.quick_open_backend
 local pending = reloaded_backend({}, { operation = "picker_search", root = root, query = "", limit = 50 })
 assert(pending.partial and pending.refreshing and pending.count == 2)
@@ -692,6 +718,7 @@ local detached = 0
 local preview_focus_calls = 0
 local attachment_required, session_attached = false, false
 local preview_error, on_detach, on_refresh, on_prepare
+local picker_root = root
 local scan_pending
 local hidden = "z/hidden.txt"
 rex = {
@@ -737,7 +764,7 @@ rex = {
 			if on_prepare then
 				on_prepare()
 			end
-			return { result = { root = root, host = "host" } }
+			return { result = { root = picker_root, host = "host" } }
 		end
 		if args.operation == "picker_focus" then
 			assert(args.picker_id == "picker")
@@ -745,6 +772,9 @@ rex = {
 				preview_focus_calls = preview_focus_calls + 1
 				assert(args.preview_id == "preview" and detached == #opened_files)
 			end
+			return { result = {} }
+		end
+		if args.operation == "picker_forget_mentions" then
 			return { result = {} }
 		end
 		assert(args.root == root)
@@ -976,4 +1006,45 @@ end
 timer_count = #timers
 block_type.key(picker, { key = "ctrl+r" })
 assert(picker.cache.field.text == "hidq" and #timers == timer_count + 1, "refresh keeps newer searches")
+
+local row_text = {}
+local frame = {
+	width = 43,
+	height = 8,
+	print = function(_, _, row, text)
+		row_text[row] = text:sub(1, 43)
+	end,
+	field = function() end,
+}
+local basename = string.rep("s", 46) .. ".txt"
+reopen()
+picker.cache.matches =
+	{ { path = "first/" .. basename, title = basename }, { path = "second/" .. basename, title = basename } }
+block_type.draw(picker, frame)
+assert(row_text[3]:find("first/", 1, true) and row_text[4]:find("second/", 1, true))
+block_type.key(picker, { key = "enter" })
+block_type.draw(picker, frame)
+assert(row_text[1]:find("first/", 1, true), "the viewer heading must show the distinguishing directory")
+
+picker.options.mentioned = true
+picker.options.query = "hid"
+reopen()
+assert(block_type.methods.origin.run(picker).origin == "origin")
+assert(#picker.cache.matches == 2)
+local opens_before = #opened_files
+on_prepare = function()
+	block_type.key(picker, { key = "enter" })
+	assert(not picker.cache.menu, "Enter cannot select while the checkout is being verified")
+end
+picker_root = "/different-worktree"
+block_type.key(picker, { key = "ctrl+r" })
+on_prepare = nil
+assert(not picker.cache.field and not picker.cache.menu and #picker.cache.matches == 0)
+block_type.key(picker, { key = "enter" })
+assert(not picker.cache.menu and #opened_files == opens_before)
+block_type.draw(picker, frame)
+assert(row_text[2]:find("Reopen Quick Open", 1, true) and row_text[8]:find("Close", 1, true))
+local before_dismissal = detached
+block_type.key(picker, { key = "ctrl+q" })
+assert(detached == before_dismissal + 1, "an invalidated picker can still be dismissed")
 print("Rex picker block tests passed")

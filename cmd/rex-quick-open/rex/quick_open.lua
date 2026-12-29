@@ -507,6 +507,24 @@ return function(config)
 	rex.bind("escape", close_video)
 	rex.bind("q", close_video)
 
+	local function existing_pickers(session, origin, host)
+		local previous = {}
+		local result = rex.call("session.list_blocks", { session_id = session })
+		for _, block in ipairs(result and result.blocks or {}) do
+			if block.flavor == picker and block.host_id == host and not block.availability then
+				local owner = rex.call("block.method", {
+					session_id = session,
+					block_id = block.block_id,
+					method = "origin",
+				})
+				if owner and owner.origin == origin then
+					previous[block.block_id] = true
+				end
+			end
+		end
+		return previous
+	end
+
 	local function open_picker(args)
 		local session, origin = args.session_id, args.block_id
 		local host, anchor = local_host(session, origin)
@@ -514,6 +532,9 @@ return function(config)
 		if not has_flavor(host, picker) then
 			error("Quick Open needs its Rex Lua block plugin. Run rex-quick-open register on the checkout host.", 0)
 		end
+		local key = session .. ":" .. origin
+		-- The Lua config can reload while detached picker blocks still exist.
+		local old = not pickers[key] and existing_pickers(session, origin, host) or {}
 		local block = {
 			flavor = picker,
 			label = args.mentioned and "Quick Open Mentioned File" or "Quick Open File",
@@ -542,7 +563,6 @@ return function(config)
 			placement.bounds = { 0.10, 0.10, 0.80, 0.66 }
 			opened = checked(rex.session.new_layer(placement))
 		end
-		local key = session .. ":" .. origin
 		local previous = pickers[key]
 		local current = opened.block_ids[1]
 		if not previous or previous.id ~= current then
@@ -550,7 +570,11 @@ return function(config)
 		end
 		pickers[key].mobile_client = args.mobile_client_id
 		if previous and previous.id ~= current then
-			rex.call("block.close", { session_id = session, block_id = previous.id })
+			old[previous.id] = true
+		end
+		old[current] = nil
+		for id in pairs(old) do
+			rex.call("block.close", { session_id = session, block_id = id })
 		end
 		if args.mobile then
 			rex.session.focus_block({ session_id = session, block_id = current })

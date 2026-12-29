@@ -11,15 +11,25 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
   recordViewport,
-  waitFor,
+  waitFor as waitForCapture,
 } from "../skills/rex-block-capture/scripts/record-rex-viewport.mjs";
 
-const execute = promisify(execFile);
+const abort = new AbortController();
+const { signal } = abort;
+const executeFile = promisify(execFile);
+const execute = (binary, args, options = {}) =>
+  executeFile(binary, args, { ...options, signal });
+const delay = (ms) => sleep(ms, undefined, { signal });
+const waitFor = (read, description) =>
+  waitForCapture(read, description, signal);
+for (const name of ["SIGINT", "SIGTERM"]) {
+  process.on(name, () => abort.abort());
+}
 const helper = fileURLToPath(
   new URL("../dist/rex-quick-open", import.meta.url),
 );
@@ -174,6 +184,7 @@ async function capture(work, rx) {
     await recordViewport(
       {
         chrome,
+        signal,
         sessionTitle: "Sample API",
         blockTitle: "Quick Open Mentioned File",
         bounds: [0, 0, 1, 1],
@@ -336,7 +347,7 @@ try {
     { env, stdio: "ignore" },
   );
   exited = new Promise((resolve) => server.once("close", resolve));
-  await once(server, "spawn");
+  await once(server, "spawn", { signal });
   await waitFor(
     async () =>
       (await stat(join(work, "rex.sock")).catch(() => null))?.isSocket(),
@@ -352,7 +363,7 @@ try {
 } finally {
   if (server?.pid && server.exitCode === null && server.signalCode === null) {
     server.kill("SIGTERM");
-    await Promise.race([exited, delay(2000, undefined, { ref: false })]);
+    await Promise.race([exited, sleep(2000, undefined, { ref: false })]);
     if (server.exitCode === null && server.signalCode === null)
       server.kill("SIGKILL");
     await exited;

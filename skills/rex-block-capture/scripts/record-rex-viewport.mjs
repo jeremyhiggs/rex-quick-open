@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { addAbortListener, once } from "node:events";
 import {
   copyFile,
   mkdir,
@@ -13,12 +13,13 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-export async function waitFor(read, description) {
+export async function waitFor(read, description, signal) {
   const deadline = performance.now() + 5000;
   while (performance.now() < deadline) {
+    signal?.throwIfAborted();
     const result = await read();
     if (result) return result;
-    await delay(60);
+    await delay(60, undefined, { signal });
   }
   throw new Error(`Could not capture ${description}.`);
 }
@@ -133,9 +134,11 @@ export async function recordViewport(
     bounds = [0.1, 0.1, 0.8, 0.66],
     chrome = process.env.REX_CAPTURE_CHROME || "google-chrome",
     ffmpeg = process.env.REX_CAPTURE_FFMPEG || "ffmpeg",
+    signal = new AbortController().signal,
   },
   run,
 ) {
+  signal.throwIfAborted();
   const output = dirname(video);
   await mkdir(output, { recursive: true });
   const work = await mkdtemp(join(tmpdir(), "rex-viewport-"));
@@ -156,20 +159,29 @@ export async function recordViewport(
   let chromeSession, recorder, timer, lastFrame;
   const movie = join(work, "phone.mp4");
   const staged = join(output, `.${basename(work)}.mp4`);
+  const cancel = addAbortListener(signal, () => {
+    chromeSession?.close();
+    recorder?.child.kill();
+    browser.child.kill();
+  });
   try {
-    await once(browser.child, "spawn");
-    const endpoint = await waitFor(async () => {
-      const portFile = await readFile(
-        join(profile, "DevToolsActivePort"),
-        "utf8",
-      ).catch(() => "");
-      if (!portFile) return;
-      const port = portFile.split("\n")[0];
-      const tabs = await fetch(`http://127.0.0.1:${port}/json/list`).then(
-        (response) => response.json(),
-      );
-      return tabs.find((tab) => tab.type === "page")?.webSocketDebuggerUrl;
-    }, "a Chrome recording tab");
+    await once(browser.child, "spawn", { signal });
+    const endpoint = await waitFor(
+      async () => {
+        const portFile = await readFile(
+          join(profile, "DevToolsActivePort"),
+          "utf8",
+        ).catch(() => "");
+        if (!portFile) return;
+        const port = portFile.split("\n")[0];
+        const tabs = await fetch(`http://127.0.0.1:${port}/json/list`, {
+          signal,
+        }).then((response) => response.json());
+        return tabs.find((tab) => tab.type === "page")?.webSocketDebuggerUrl;
+      },
+      "a Chrome recording tab",
+      signal,
+    );
     chromeSession = connect(endpoint, (frame) => {
       lastFrame = frame;
     });
@@ -217,8 +229,7 @@ export async function recordViewport(
     if (
       dimensions.width !== width ||
       dimensions.height !== height ||
-      dimensions.columns <= 0 ||
-      dimensions.rows <= 0
+      Math.min(dimensions.columns, dimensions.rows) <= 0
     )
       throw new Error(
         "Chrome did not lay out the block in the requested viewport.",
@@ -232,7 +243,7 @@ export async function recordViewport(
       maxWidth: width,
       maxHeight: height,
     });
-    await waitFor(() => lastFrame, "the first viewport frame");
+    await waitFor(() => lastFrame, "the first viewport frame", signal);
     recorder = startProcess(
       ffmpeg,
       [
@@ -261,7 +272,7 @@ export async function recordViewport(
     );
     const encoder = recorder.child;
     encoder.stdin.on("error", () => {});
-    await once(encoder, "spawn");
+    await once(encoder, "spawn", { signal });
     timer = setInterval(() => {
       if (!encoder.stdin.writableNeedDrain && !encoder.stdin.destroyed)
         encoder.stdin.write(lastFrame);
@@ -287,10 +298,13 @@ export async function recordViewport(
     clearInterval(timer);
     encoder.stdin.end();
     const code = await recorder.closed;
+    signal.throwIfAborted();
     if (code !== 0) throw new Error("FFmpeg could not record the viewport.");
     await copyFile(movie, staged);
+    signal.throwIfAborted();
     await rename(staged, video);
   } finally {
+    cancel[Symbol.dispose]();
     clearInterval(timer);
     chromeSession?.close();
     await Promise.all([stopProcess(recorder), stopProcess(browser)]);

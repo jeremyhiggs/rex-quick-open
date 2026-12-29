@@ -128,19 +128,22 @@ Run `rex do quick_open_mentioned_file` to invoke the same action from the CLI.
 | Right               | Move the cursor right                                | —                                                     |
 | Page Up / Page Down | Move to the previous or next page of results         | —                                                     |
 | Ctrl+R              | Refresh the file list                                | —                                                     |
-| Esc / Ctrl+Q        | Close the picker                                     | Close the picker                                      |
+| Esc                 | Close the picker                                     | Return to the search and keep the query and selection |
+| Ctrl+Q              | Close the picker                                     | Close the picker                                      |
 | `q`                 | Type `q`                                             | Close the picker                                      |
 
-Rex's File Viewer uses Esc and `q` to close. Its File Browser uses Up and Down
-to select, Enter to open, and Page Up and Page Down to page. The File Browser
-uses Left to go up a level. Quick Open uses Left to return to the file search.
+Esc cancels the current step. In the viewer menu it returns to the search
+with the same query and selection. Closing the picker returns focus to the
+originating pane.
 
-File search reserves letters for the query. Ctrl+R refreshes the index while
-`r` stays available for typing. Ctrl+Q closes the picker from either screen on
-an iPad with an external keyboard that has no Esc key. It works without Rex's
-key bar.
+Left and Right move the caret in the search field. The viewer menu has no
+text field, so Left can return to the search there. Typing `q` or `r` in
+the search edits the query. Ctrl+Q closes the picker from either screen on
+an iPad with an external keyboard that has no Esc key.
 
-[Watch the keyboard shortcuts demo (MP4)](docs/assets/quick-open-shortcuts.mp4).
+The footer lists Quick Open's shortcuts for the current view. A native
+shortcut needs a key assignment from the client. Rex 1.1 reports the Close
+Pane action without its assigned key.
 
 ### Supported viewers
 

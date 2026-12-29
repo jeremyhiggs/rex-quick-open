@@ -50,9 +50,9 @@ client connection.
 - In Lua, make placement leave focus on the terminal. Require explicit focus
   on the picker before client selection. Check the exact target IDs, refusal
   handling, and the return to the originating pane after dismissal.
-- In the disposable-server test, start with an extra tab. Check that the
-  picker tab closes and the original tab regains focus after Escape. Exercise
-  the picker at both portrait and landscape sizes.
+- In the disposable-server test, start with an extra tab. Check that Escape
+  returns from the viewer menu to file search. A second Escape closes the
+  picker and restores the original tab. Exercise portrait and landscape sizes.
 - On a device, launch the picker while the terminal is visible. Confirm that
   the picker comes forward and that dismissal returns to the same pane.
 

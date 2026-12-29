@@ -10,6 +10,23 @@ the demo needs to show the native interface. You can also render live block
 output with `rex capture -s SESSION -b BLOCK --format html` and record that
 view. Name the capture source when sharing the result.
 
+## Feature capture matrix
+
+Run the same Quick Open workflow in all three layouts.
+
+| Layout        | Capture source                               |
+| ------------- | -------------------------------------------- |
+| iPhone        | Live Rex blocks at 430 × 932                 |
+| Linux desktop | Live Rex overlay at 1280 × 800               |
+| macOS desktop | A disposable window in the native Rex client |
+
+Save a screenshot and a short recording for each layout. Put the verified
+assets under `docs/assets/` and link them from the README and PR. Use the
+[feature demo tasks](../../README.md#feature-demos). If a layout is pending,
+record what blocked it.
+
+## Recording workflow
+
 Set the target viewport before recording. For a browser view, measure the
 block's usable area and character cell size, then resize the Rex block to the
 matching columns and rows. Run the interaction at each target size so the

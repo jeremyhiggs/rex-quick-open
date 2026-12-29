@@ -125,6 +125,7 @@ for `src/server.go:6`.
 | ------------------------------ | ---------------------------------------------------------- | --------------------------------------------------------------- |
 | iPhone size, live block output | [View](docs/assets/quick-open-mentioned-iphone.png)        | [Watch MP4](docs/assets/quick-open-mentioned-iphone.mp4)        |
 | Linux desktop, live overlay    | [View](docs/assets/quick-open-mentioned-linux-desktop.png) | [Watch MP4](docs/assets/quick-open-mentioned-linux-desktop.mp4) |
+| Native macOS desktop           | [View](docs/assets/quick-open-mentioned-macos-desktop.png) | [Watch MP4](docs/assets/quick-open-mentioned-macos-desktop.mp4) |
 
 ### Keyboard shortcuts
 

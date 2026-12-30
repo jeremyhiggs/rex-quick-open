@@ -128,6 +128,39 @@ func leafArgs(p string, text bool, header []byte) []string {
 	return nil
 }
 
+// Read only PATH. Shell startup files may print banners or set private variables.
+func loginViewerPath(ctx context.Context) (string, error) {
+	shell := os.Getenv("SHELL")
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) || !filepath.IsAbs(shell) {
+		return "", fmt.Errorf("expected absolute HOME and SHELL")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, shell, "-lic", "/usr/bin/printf '\\0'; exec /usr/bin/printenv PATH")
+	cmd.Dir = home
+	cmd.WaitDelay = 250 * time.Millisecond
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	_, path, ok := strings.Cut(string(out), "\x00")
+	if !ok || strings.ContainsAny(path, "\x00") {
+		return "", fmt.Errorf("missing login shell PATH")
+	}
+	var dirs []string
+	for _, dir := range filepath.SplitList(strings.TrimSuffix(path, "\n")) {
+		// Skip paths that could run code from the worktree.
+		if filepath.IsAbs(dir) && !strings.ContainsAny(dir, "\r\n") {
+			dirs = append(dirs, dir)
+		}
+	}
+	if len(dirs) == 0 {
+		return "", fmt.Errorf("empty login shell PATH")
+	}
+	return strings.Join(dirs, string(os.PathListSeparator)), nil
+}
+
 func viewerCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, exe, args...)
 	// Use the host's home for both checks and launches. PATH shims can
@@ -280,6 +313,14 @@ func viewerMenu(root, relative string, linked bool, requested string) (viewerMen
 }
 
 func viewersForPath(p, requested string) ([]viewer, error) {
+	// Rex adds its own bin directory to PATH when it starts a pane.
+	// Restore the same search path for both checks and launches.
+	if path := os.Getenv("REX_QUICK_OPEN_VIEWER_PATH"); path != "" {
+		if err := os.Setenv("PATH", path); err != nil {
+			return nil, err
+		}
+	}
+
 	p, err := filepath.Abs(p)
 	if err != nil {
 		return nil, err

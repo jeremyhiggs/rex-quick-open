@@ -12,6 +12,52 @@ import (
 	"time"
 )
 
+func TestLoginViewerPath(t *testing.T) {
+	home := t.TempDir()
+	shell := filepath.Join(home, "login shell")
+	t.Setenv("SHELL", shell)
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/stale")
+	script := "#!/bin/sh\n" +
+		"test \"$1\" = -lic && test \"$PWD\" -ef \"$HOME\" || exit 1\n" +
+		"printf 'startup message'\n" +
+		"export PATH='/new tools:.:bin::/usr/bin:/bin'\n" +
+		"exec /bin/sh -c \"$2\"\n"
+	if err := os.WriteFile(shell, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loginViewerPath(t.Context())
+	if err != nil || got != "/new tools:/usr/bin:/bin" {
+		t.Fatalf("login PATH: %q, %v", got, err)
+	}
+	t.Setenv("SHELL", "./shell")
+	if _, err := loginViewerPath(t.Context()); err == nil {
+		t.Fatal("accepted a checkout-relative shell")
+	}
+}
+
+func TestViewerPathOverridesPanePrefix(t *testing.T) {
+	root, tools := t.TempDir(), t.TempDir()
+	git(t, root, "init", "-q")
+	put(t, root, "notes.txt")
+	output := filepath.Join(root, "seen")
+	t.Setenv("SEEN", output)
+	t.Setenv("PATH", root+":"+os.Getenv("PATH"))
+	t.Setenv("REX_QUICK_OPEN_VIEWER_PATH", tools)
+	if err := os.WriteFile(filepath.Join(root, "bat"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tools, "bat"), []byte("#!/bin/sh\nprintf %s \"$PATH\" > \"$SEEN\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := launchViewer(root, "notes.txt", "bat", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(output); err != nil || string(got) != tools {
+		t.Fatalf("viewer PATH: %q, %v", got, err)
+	}
+}
+
 func TestLeafReadOnlyFormats(t *testing.T) {
 	root := t.TempDir()
 	git(t, root, "init", "-q")

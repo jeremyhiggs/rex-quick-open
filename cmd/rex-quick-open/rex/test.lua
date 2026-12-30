@@ -882,7 +882,7 @@ rex = {
 		return { result = { path = args.path, block_id = "preview" } }
 	end,
 }
-dofile("cmd/rex-quick-open/rex/quick_open_picker.lua")
+dofile("cmd/rex-quick-open/rex/quick_open_block.lua")
 local block_type = assert(block_types[picker_flavor])
 local last_delay
 local picker = {

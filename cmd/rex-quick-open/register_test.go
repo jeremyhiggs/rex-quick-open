@@ -12,7 +12,7 @@ import (
 
 const pickerConfigReport = `module=$(sed -n 's/.*module = "\([^"]*\)".*/\1/p' "$3")
 test -s "${3%/*}/$module.lua" || exit 1
-printf '{"plugins":[{"name":"quick-open-picker","module":"%s","enabled":true}]}\n' "$module"
+printf '{"plugins":[{"name":"quick-open-block","module":"%s","enabled":true}]}\n' "$module"
 `
 
 const rexVersionReport = `if [ "$1" = version ] && [ "$2" = --json ]; then
@@ -81,7 +81,7 @@ func TestRegisterPreservesConfig(t *testing.T) {
 	if data, err := os.ReadFile(config); err != nil || string(data) != original {
 		t.Fatal("config changed with an old Rex CLI")
 	}
-	if modules, err := filepath.Glob(filepath.Join(root, "rex_quick_open_picker_*.lua")); err != nil || len(modules) != 0 {
+	if modules, err := filepath.Glob(filepath.Join(root, "rex_quick_open_block_*.lua")); err != nil || len(modules) != 0 {
 		t.Fatal("picker module was written with an old Rex CLI")
 	}
 	t.Setenv("REX_TEST_CLI_VERSION", "1.1.0-preview.1")
@@ -96,16 +96,59 @@ func TestRegisterPreservesConfig(t *testing.T) {
 		if !strings.HasPrefix(string(data), original) ||
 			strings.Count(string(data), "\n-- rex-quick-open:start\n") != 1 ||
 			!strings.Contains(string(data), guardedRegistration) ||
-			!strings.Contains(string(data), "helper = "+luaString(exe)) {
+			!strings.Contains(string(data), `require("rex_quick_open_`) ||
+			strings.Contains(string(data), "helper = ") || len(data) > len(original)+300 {
 			t.Fatal("expected one guarded registration with the existing executable and user configuration")
 		}
 	}
+	release := strings.ReplaceAll(strings.TrimSpace(version), ".", "_")
+	actionFile := filepath.Join(root, "rex_quick_open_"+release+".lua")
+	source, err := os.ReadFile(actionFile)
+	if err != nil || !bytes.Contains(source, plugin) || !bytes.Contains(source, []byte("helper = "+luaString(exe))) {
+		t.Fatalf("action module missing code or helper: %v", err)
+	}
+	t.Run("migrate the former picker plugin name", func(t *testing.T) {
+		current, err := os.ReadFile(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := strings.NewReplacer("quick-open-block", "quick-open-picker", "rex_quick_open_block_", "rex_quick_open_picker_").Replace(string(current))
+		if old == string(current) {
+			t.Fatal("missing block declaration")
+		}
+		if err := os.WriteFile(config, []byte(old), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := register(args); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(config); err != nil || !bytes.Equal(got, current) {
+			t.Fatal("did not replace the former picker declaration")
+		}
+	})
+	t.Run("upgrade inline registrations in place", func(t *testing.T) {
+		const suffix = "-- configuration after the registration\n"
+		for _, guard := range []string{"do", "if rex.plugin then"} {
+			old := original + "-- rex-quick-open:start\n" + guard + "\nlocal setup = (function()\n" + string(plugin) + "\nend)()\nsetup({helper = 'old'})\nend\n-- rex-quick-open:end\n" + suffix
+			if err := os.WriteFile(config, []byte(old), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := register(args); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(config)
+			if err != nil || !bytes.HasPrefix(got, []byte(original)) || !bytes.HasSuffix(got, []byte(suffix)) || bytes.Contains(got, plugin) || bytes.Count(got, []byte("require(")) != 1 {
+				t.Fatalf("migration did not preserve surrounding config: %v", err)
+			}
+		}
+	})
 	t.Run("config checks for a callable plugin", func(t *testing.T) {
 		lua, err := exec.LookPath("lua")
 		if err != nil {
 			t.Skip("Lua is unavailable")
 		}
 		cmd := exec.Command(lua, "-", config)
+		cmd.Dir = root
 		cmd.Stdin = strings.NewReader(`
 local load_config = assert(loadfile(arg[1]))
 rex = {}
@@ -116,7 +159,7 @@ rex.action = function() actions = actions + 1 end
 rex.bind = function() bindings = bindings + 1 end
 rex.plugin = setmetatable({}, {
   __call = function(_, spec)
-    assert(spec.name == "quick-open-picker")
+    assert(spec.name == "quick-open-block")
     plugins = plugins + 1
   end,
 })
@@ -130,14 +173,38 @@ assert(actions > 0 and bindings > 0 and plugins == 1)
 	if _, err := os.Stat(filepath.Join(root, ".local", "bin")); !os.IsNotExist(err) {
 		t.Fatal("register created a separate installation directory")
 	}
-	modules, err := filepath.Glob(filepath.Join(root, "rex_quick_open_picker_*.lua"))
-	if err != nil || len(modules) != 1 {
-		t.Fatalf("registered modules = %v, %v", modules, err)
-	}
-	data, err := os.ReadFile(modules[0])
-	if err != nil || !bytes.Equal(data, pickerPlugin) {
+	blockFile := filepath.Join(root, "rex_quick_open_block_"+release+".lua")
+	data, err := os.ReadFile(blockFile)
+	if err != nil || string(data) != generatedHeader+string(blockPlugin) {
 		t.Fatal("register did not install the embedded picker")
 	}
+	t.Run("replace only generated modules from this release", func(t *testing.T) {
+		for _, file := range []string{actionFile, blockFile} {
+			if err := os.WriteFile(file, []byte(generatedHeader+"-- old build"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := register(args); err != nil {
+			t.Fatal(err)
+		}
+		for file, want := range map[string][]byte{actionFile: source, blockFile: data} {
+			if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("module did not update: %s", file)
+			}
+		}
+		if err := os.WriteFile(actionFile, []byte("-- user file"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := register(args); err == nil {
+			t.Fatal("accepted an unrelated file")
+		}
+		if got, err := os.ReadFile(actionFile); err != nil || string(got) != "-- user file" {
+			t.Fatal("changed a user file")
+		}
+		if err := os.WriteFile(actionFile, source, 0600); err != nil {
+			t.Fatal(err)
+		}
+	})
 	t.Run("config symlink", func(t *testing.T) {
 		dotfiles := t.TempDir()
 		target := filepath.Join(dotfiles, "init.lua")
@@ -151,6 +218,12 @@ assert(actions > 0 and bindings > 0 and plugins == 1)
 		if err := register([]string{"--config", link}); err != nil {
 			t.Fatal(err)
 		}
+		if got, err := os.ReadFile(actionFile); err != nil || !bytes.Equal(got, source) {
+			t.Fatal("alternate config replaced the live action module")
+		}
+		if err := register([]string{"--config", link}); err != nil {
+			t.Fatal(err)
+		}
 		if got, err := os.Readlink(link); err != nil || got != target {
 			t.Fatalf("config link = %q, %v", got, err)
 		}
@@ -158,7 +231,7 @@ assert(actions > 0 and bindings > 0 and plugins == 1)
 			!bytes.HasPrefix(data, []byte(original)) || !bytes.Contains(data, []byte(guardedRegistration)) {
 			t.Fatalf("registration was not written through the symlink: %v", err)
 		}
-		if misplaced, err := filepath.Glob(filepath.Join(dotfiles, "rex_quick_open_picker_*.lua")); err != nil || len(misplaced) != 0 {
+		if misplaced, err := filepath.Glob(filepath.Join(dotfiles, "rex_quick_open_*.lua")); err != nil || len(misplaced) != 0 {
 			t.Fatalf("picker modules in symlink target directory: %v, %v", misplaced, err)
 		}
 	})
@@ -169,8 +242,21 @@ assert(actions > 0 and bindings > 0 and plugins == 1)
 	if err := os.WriteFile(rex, []byte("#!/bin/sh\n"+rexVersionReport+"printf '{\"plugins\":[]}\\n'\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
+	for _, file := range []string{actionFile, blockFile} {
+		if err := os.WriteFile(file, []byte(generatedHeader+"-- working build"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := register([]string{"--config", config}); err == nil {
 		t.Fatal("invalid configuration was registered")
+	}
+	for _, file := range []string{actionFile, blockFile} {
+		if got, err := os.ReadFile(file); err != nil || string(got) != generatedHeader+"-- working build" {
+			t.Fatalf("changed %s after a failed check", file)
+		}
+	}
+	if staged, err := filepath.Glob(filepath.Join(root, "rex_quick_open_check_*.lua")); err != nil || len(staged) > 0 {
+		t.Fatalf("staging cleanup failed: %v %v", staged, err)
 	}
 	after, err := os.ReadFile(config)
 	if err != nil || string(before) != string(after) {
@@ -238,9 +324,9 @@ if [ "$1" = --autostart=false ] && [ "$2" = server ] && [ "$3" = status ] && [ "
         touch "$REX_TEST_UPGRADE"
       fi
     fi
-    printf '[{"name":"quick-open-picker","pid":%s,"creators":["com.github.jeremyhiggs.quick-open"]}]' "$pid"
+    printf '[{"name":"quick-open-block","pid":%s,"creators":["com.github.jeremyhiggs.quick-open"]}]' "$pid"
   elif [ -f "$REX_TEST_RELOAD" ]; then
-    printf '[{"name":"quick-open-picker","pid":1234,"creators":["com.github.jeremyhiggs.quick-open"]}]'
+    printf '[{"name":"quick-open-block","pid":1234,"creators":["com.github.jeremyhiggs.quick-open"]}]'
   else
     printf '[]'
   fi
@@ -313,11 +399,11 @@ exit 1
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := bytes.Replace(current, []byte(`module = "rex_quick_open_picker_`), []byte(`module = "old_picker_`), 1)
+	release := strings.ReplaceAll(strings.TrimSpace(version), ".", "_")
+	old := bytes.ReplaceAll(current, []byte("_"+release), []byte("_0_0_1"))
 	if bytes.Equal(current, old) {
 		t.Fatal("test config has no picker module declaration")
 	}
-	old = bytes.Replace(old, []byte(guardedRegistration), []byte("\n-- rex-quick-open:start\ndo\n"), 1)
 	if err := os.WriteFile(config, old, 0600); err != nil {
 		t.Fatal(err)
 	}

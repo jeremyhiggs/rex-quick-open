@@ -28,12 +28,18 @@ mise use -g github:jeremyhiggs/rex-quick-open@VERSION
 mise x -- rex-quick-open register
 ```
 
-Mise installs the binary. The `register` command installs the picker block
-and reloads Rex. It checks the CLI and server versions before changing the
-config, then verifies that Rex loads the picker. Repeat both commands to upgrade.
+Mise installs the binary. The `register` command writes the actions and picker
+to separate Lua files beside `init.lua`. A short block in `init.lua` loads them.
+For 0.3.0, the files are `rex_quick_open_0_3_0.lua` and
+`rex_quick_open_block_0_3_0.lua`. Registering the same version again replaces
+its generated files if they changed.
 
-If you added a `quick-open-picker` declaration during testing, remove it
-before you run `register`.
+Registration replaces the inline code from older versions. It checks the CLI
+and server versions before changing the config, then reloads Rex and checks
+that the picker starts. Repeat both commands to upgrade.
+
+The command updates the old `quick-open-picker` block for you. If you added a
+plugin by hand, remove that extra line first.
 
 For a private repo, [set up a GitHub token for mise](https://mise.jdx.dev/dev-tools/github-tokens).
 

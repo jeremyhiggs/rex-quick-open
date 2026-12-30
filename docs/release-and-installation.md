@@ -147,7 +147,13 @@ The [register command](../cmd/rex-quick-open/register.go) must do the following:
 
 - Check that the Rex CLI and server support the requested version.
 - Reference the existing absolute executable path without copying it.
-- Install the bundled Lua module and add its `rex.plugin` declaration.
+- Write the action and block modules beside the config entry point. Use
+  underscores for version dots because Lua reads dots as slashes. Check the
+  new files before replacing modules from the same release. Give alternate
+  config files their own module names so they can share a directory.
+- Replace the old inline actions with a guarded `require` and `rex.plugin`
+  declaration. Migrate the managed plugin name from `quick-open-picker` to
+  `quick-open-block`. Keep the old modules intact while Rex checks the new config.
 - Check the proposed configuration before replacing it.
 - Preserve unrelated configuration. Replace only the tool's marked section.
 - Reload the configuration without restarting the application, where supported.

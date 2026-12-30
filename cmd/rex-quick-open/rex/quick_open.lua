@@ -2,6 +2,7 @@ return function(config)
 	local helper = assert(config.helper, "Quick Open requires the installed helper path")
 	local rex_cli = config.rex
 	local env = config.path and { PATH = config.path } or nil
+	local cli_env = env
 	local terminal = "com.superlogical.terminal"
 	local picker = "com.github.jeremyhiggs.quick-open.picker"
 	local file_viewer = "com.superlogical.viewer.file"
@@ -35,8 +36,7 @@ return function(config)
 			environment.REX_QUICK_OPEN_VIEWER_PATH = login.path
 			if not rex_cli and login.rex and login.rex:sub(1, 1) == "/" then
 				rex_cli = login.rex
-				env = { PATH = login.path }
-				environment.PATH = login.path
+				cli_env = { PATH = login.path }
 			end
 		else
 			login_error = err
@@ -186,7 +186,7 @@ return function(config)
 			args,
 		}, {
 			detach = true,
-			env = env,
+			env = cli_env,
 			stdout = false,
 			stderr = false,
 			timeout = 30,
@@ -750,7 +750,7 @@ rex.stop(0)
 			copy_browser_selection,
 			"--args",
 			payload,
-		}, { timeout = 4, env = env })
+		}, { timeout = 4, env = cli_env })
 		local closed, close_error = rex.call("block.close", target)
 		if not copied or not copied.ok then
 			error((copied and copied.stderr ~= "" and copied.stderr) or err or "Could not copy path", 0)

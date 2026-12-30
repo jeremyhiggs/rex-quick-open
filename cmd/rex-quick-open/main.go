@@ -50,7 +50,7 @@ func run(args []string) error {
 			return err
 		}
 		if len(args) == 2 && args[1] == "--json" {
-			return jsonOut(loginInfo(path))
+			return jsonOut(pathInfo(path))
 		}
 		fmt.Print(path)
 		return nil

@@ -90,9 +90,11 @@ func TestPluginInfo(t *testing.T) {
 	t.Setenv("REX_QO_TEST_PLUGIN_INFO", "1")
 	t.Setenv("HOME", home)
 	t.Setenv("SHELL", shell)
-	for _, tc := range []struct{ path, clean, cli string }{{home + ":.:bin::", home, rex}, {"/missing", "/missing", ""}, {"", "", ""}} {
+	for _, tc := range []struct{ path, clean, cli string }{{".:" + home + ":bin::", home, rex}, {"/missing", "/missing", ""}, {"", "", ""}} {
 		t.Setenv("PATH", tc.path)
-		out, err := exec.Command(link, "-test.run=^TestPluginInfo$").CombinedOutput()
+		cmd := exec.Command(link, "-test.run=^TestPluginInfo$")
+		cmd.Dir = home
+		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("plugin-info: %v: %s", err, out)
 		}
@@ -111,13 +113,13 @@ func TestPluginInfo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := loginInfo(path); got["rex"] != rex || got["path"] != home {
+	if got := pathInfo(path); got["rex"] != rex || got["path"] != home {
 		t.Fatalf("login lookup: %v", got)
 	}
 	if err := os.Remove(rex); err != nil {
 		t.Fatal(err)
 	}
-	if got := loginInfo(path); got["rex"] != "" || got["path"] != home {
+	if got := pathInfo(path); got["rex"] != "" || got["path"] != home {
 		t.Fatalf("missing CLI must not hide viewers: %v", got)
 	}
 }

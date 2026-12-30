@@ -257,17 +257,14 @@ func pluginInfo() error {
 	if err != nil {
 		return err
 	}
-	info := map[string]string{
-		"version": strings.TrimSpace(version), "helper": exe, "platform": runtime.GOOS,
-		"path": absolutePathList(os.Getenv("PATH")),
-	}
-	if cli, err := exec.LookPath("rex"); err == nil && filepath.IsAbs(cli) {
-		info["rex"] = cli
-	}
+	info := pathInfo(absolutePathList(os.Getenv("PATH")))
+	info["version"] = strings.TrimSpace(version)
+	info["helper"] = exe
+	info["platform"] = runtime.GOOS
 	return jsonOut(info)
 }
 
-func loginInfo(path string) map[string]string {
+func pathInfo(path string) map[string]string {
 	info := map[string]string{"path": path}
 	for _, dir := range filepath.SplitList(path) {
 		if !filepath.IsAbs(dir) {

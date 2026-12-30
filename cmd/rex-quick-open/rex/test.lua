@@ -90,7 +90,7 @@ local viewer_checks = 0
 local path_checks, login_path = 0, "/login/tools:/bin"
 ---@type string?
 local login_cli = "/login/tools/rex"
-local menu_env
+local menu_env, scan_env, child_env
 local file_actions = {}
 local close_race, slow_scan, refresh_race = false, false, false
 local failed_refresh_race, fail_next_refresh = false, false
@@ -201,6 +201,7 @@ rex = {
 			end
 			assert(not no_worktree, "must not search or scan outside a checkout")
 			if operation == "scan" then
+				scan_env = opts.env
 				if argv[4] == "all" and fail_next_refresh then
 					fail_next_refresh = false
 					return { ok = false, stderr = "scan failed" }
@@ -416,6 +417,7 @@ rex = {
 }
 rex.exec.start = function(argv, opts)
 	assert(opts.detach)
+	child_env = opts.env
 	children[#children + 1] = argv
 	return {}
 end
@@ -544,7 +546,9 @@ do
 	login_cli = "/login/tools/rex"
 	setup({ helper = "/helper", path = "/server" })
 	actions.quick_open_backend({}, origin)
-	assert(children[#children][1] == login_cli)
+	assert(children[#children][1] == login_cli and child_env.PATH == login_path)
+	actions.quick_open_backend({}, { operation = "refresh", root = root })
+	assert(scan_env.PATH == "/server")
 	actions.quick_open_backend({}, menu)
 	assert(path_checks == probes + 2)
 end

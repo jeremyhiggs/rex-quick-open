@@ -43,11 +43,14 @@ func run(args []string) error {
 	defer cancel()
 	switch args[0] {
 	case "plugin-info":
-		return pluginInfo(ctx)
+		return pluginInfo()
 	case "viewer-path":
 		path, err := loginViewerPath(ctx)
 		if err != nil {
 			return err
+		}
+		if len(args) == 2 && args[1] == "--json" {
+			return jsonOut(loginInfo(path))
 		}
 		fmt.Print(path)
 		return nil

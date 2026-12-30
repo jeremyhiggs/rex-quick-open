@@ -1,6 +1,6 @@
 return function(config)
 	local helper = assert(config.helper, "Quick Open requires the installed helper path")
-	local rex_cli = config.rex or "rex"
+	local rex_cli = config.rex
 	local env = config.path and { PATH = config.path } or nil
 	local terminal = "com.superlogical.terminal"
 	local picker = "com.github.jeremyhiggs.quick-open.picker"
@@ -17,6 +17,53 @@ return function(config)
 			error(err or "Quick Open request failed", 0)
 		end
 		return value
+	end
+
+	-- Viewers and the Rex CLI share one login shell lookup per config load.
+	local cached_env, login_error
+	local function viewer_environment(deadline)
+		if cached_env then
+			return cached_env
+		end
+		local environment = { PATH = config.path, REX_QUICK_OPEN_VIEWER_PATH = config.path }
+		if deadline and deadline - os.time() < 3 then
+			return environment
+		end
+		local result, err = rex.exec({ helper, "viewer-path", "--json" }, { timeout = 3, text = false })
+		local login = result and result.ok and not result.timed_out and rex.json.decode(result.stdout)
+		if login and login.path then
+			environment.REX_QUICK_OPEN_VIEWER_PATH = login.path
+			if not rex_cli and login.rex and login.rex:sub(1, 1) == "/" then
+				rex_cli = login.rex
+				env = { PATH = login.path }
+				environment.PATH = login.path
+			end
+		else
+			login_error = err
+				or (result and result.timed_out and "Login shell timed out.")
+				or "Could not read the login shell PATH."
+		end
+		cached_env = environment
+		return environment
+	end
+
+	local function require_cli(deadline)
+		if not rex_cli then
+			viewer_environment(deadline)
+			if not cached_env then
+				error(timed_out, 0)
+			end
+			if not rex_cli then
+				local reason = login_error or "The login shell PATH also lacks rex."
+				error(
+					"Cannot find the Rex CLI on the server PATH. "
+						.. reason
+						.. " Add rex to PATH and run rex config reload.",
+					0
+				)
+			end
+		end
+		return rex_cli
 	end
 
 	local function preview_label(path)
@@ -113,7 +160,7 @@ return function(config)
 
 	-- The short-lived child invokes a separate server action. It updates the
 	-- same in-memory cache while the picker stays responsive.
-	local function start_refresh(root)
+	local function start_refresh(root, deadline)
 		if active_refresh(root) then
 			return true
 		end
@@ -121,12 +168,13 @@ return function(config)
 		if not endpoint then
 			return false
 		end
+		local cli = require_cli(deadline)
 		local marker = { started = os.time() }
 		refreshing[root] = marker
 		local args =
 			checked(rex.json.encode({ action = "quick_open_backend", args = { operation = "refresh", root = root } }))
 		local child = rex.exec.start({
-			rex_cli,
+			cli,
 			"--autostart=false",
 			"-S",
 			endpoint,
@@ -138,6 +186,7 @@ return function(config)
 			args,
 		}, {
 			detach = true,
+			env = env,
 			stdout = false,
 			stderr = false,
 			timeout = 30,
@@ -152,7 +201,7 @@ return function(config)
 		local item, err = refresh(root, deadline)
 		if not item then
 			if err == timed_out and deadline then
-				if start_refresh(root) then
+				if start_refresh(root, deadline) then
 					error("Refresh continues in the background; reopen Quick Open when ready", 0)
 				end
 				error("Refresh timed out and could not restart; retry Quick Open", 0)
@@ -284,7 +333,7 @@ return function(config)
 				snapshot(root, (tracked or "") .. (other or ""), other ~= nil)
 			end
 		end
-		start_refresh(root)
+		start_refresh(root, deadline)
 		return cache[root].count
 	end
 
@@ -353,26 +402,6 @@ return function(config)
 			return "linked-path"
 		end
 		return "linked-" .. operation
-	end
-
-	-- Read PATH on the host at the first viewer request after a reload.
-	local cached_env = config.login_path and { PATH = config.path, REX_QUICK_OPEN_VIEWER_PATH = config.login_path }
-		or nil
-	local function viewer_environment(deadline)
-		if cached_env then
-			return cached_env
-		end
-		local environment = { PATH = config.path, REX_QUICK_OPEN_VIEWER_PATH = config.path }
-		-- A short remote deadline must not lock in the fallback for later requests.
-		if deadline and deadline - os.time() < 3 then
-			return environment
-		end
-		local result = rex.exec({ helper, "viewer-path" }, { timeout = 3, text = false })
-		if result and result.ok and not result.timed_out and result.stdout ~= "" then
-			environment.REX_QUICK_OPEN_VIEWER_PATH = result.stdout
-		end
-		cached_env = environment
-		return environment
 	end
 
 	local function viewer_menu(root, path, viewer, deadline, linked)
@@ -696,6 +725,7 @@ rex.stop(0)
 		local session = args.session_id
 		local endpoint = checked(primary_endpoint(), "Cannot connect to the checkout host's Rex server")
 		local payload = checked(rex.json.encode({ path = path.path }))
+		local cli = require_cli(deadline)
 		local browser = checked(rex.session.new_layer({
 			session_id = session,
 			window_id = anchor.window_id,
@@ -705,7 +735,7 @@ rex.stop(0)
 		})).block_ids[1]
 		local target = { session_id = session, block_id = browser }
 		local copied, err = rex.exec({
-			rex_cli,
+			cli,
 			"--autostart=false",
 			"-S",
 			endpoint,

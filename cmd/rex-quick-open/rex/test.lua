@@ -58,8 +58,8 @@ do
 	info.version = expected
 	info.rex = "relative"
 	rejected({}, "Invalid Quick Open helper paths")
-	info.rex = "/bin/rex"
-	plugin.setup(nil, ctx)
+	info.rex = nil
+	plugin.setup(nil, nil)
 	assert(binary == "rex-quick-open" and registered.quick_open_file and registered.quick_open_mentioned_file)
 	assert(registered.quick_open_backend({}, { operation = "registration" }).helper == info.helper)
 	assert(block)
@@ -88,6 +88,8 @@ local no_worktree = false
 local remote_calls = 0
 local viewer_checks = 0
 local path_checks, login_path = 0, "/login/tools:/bin"
+---@type string?
+local login_cli = "/login/tools/rex"
 local menu_env
 local file_actions = {}
 local close_race, slow_scan, refresh_race = false, false, false
@@ -170,7 +172,7 @@ rex = {
 	},
 	exec = setmetatable({}, {
 		__call = function(_, argv, opts)
-			if argv[1] == "rex" then
+			if argv[1] == login_cli then
 				assert(argv[7] == "do" and argv[9] == "session" and argv[11] == "clipboard")
 				clipboard_path = argv[15].path
 				return response("")
@@ -246,7 +248,8 @@ rex = {
 				if login_path == "" then
 					return { ok = false, timed_out = true }
 				end
-				return response(login_path)
+				assert(argv[3] == "--json")
+				return response({ path = login_path, rex = login_cli })
 			end
 			if operation == "viewer-menu" then
 				menu_env = opts.env
@@ -523,9 +526,32 @@ do
 	assert(menu_env.REX_QUICK_OPEN_VIEWER_PATH == login_path and path_checks == probes + 1)
 end
 
+-- A missing CLI must not prevent viewer discovery or leave a pending refresh.
+do
+	local setup = dofile("cmd/rex-quick-open/rex/quick_open.lua")
+	local probes, count = path_checks, #children
+	local menu =
+		{ operation = "picker_viewers", root = root, session_id = "session", block_id = "origin", path = "other.md" }
+	login_cli = nil
+	setup({ helper = "/helper", path = "/server" })
+	assert(path_checks == probes)
+	for _ = 1, 2 do
+		local ok, message = pcall(actions.quick_open_backend, {}, origin)
+		assert(not ok and message:find("server PATH", 1, true) and message:find("login shell PATH", 1, true))
+	end
+	actions.quick_open_backend({}, menu)
+	assert(menu_env.REX_QUICK_OPEN_VIEWER_PATH == login_path and path_checks == probes + 1 and #children == count)
+	login_cli = "/login/tools/rex"
+	setup({ helper = "/helper", path = "/server" })
+	actions.quick_open_backend({}, origin)
+	assert(children[#children][1] == login_cli)
+	actions.quick_open_backend({}, menu)
+	assert(path_checks == probes + 2)
+end
+
 -- A slow remote cold scan yields a partial snapshot and detached refresh.
 login_path = ""
-assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", path = "/registered" })
+assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", rex = "rex", path = "/registered" })
 slow_scan = true
 origin.cross_host = true
 local initial = actions.quick_open_backend({}, origin)
@@ -645,7 +671,7 @@ foreground = { cwd = root }
 ctx.server = nil
 ctx.origin = "palette"
 platform = "macos"
-assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", platform = "darwin" })
+assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", rex = "rex", platform = "darwin" })
 local before_actions = #launched
 local special = "-- [你好] notes.md"
 local revealed = actions.quick_open_file(ctx, { path = special, action = "finder" })

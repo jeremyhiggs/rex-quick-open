@@ -25,9 +25,8 @@ local function plugin_info(helper, version)
 	end
 	if
 		not absolute(config.helper)
-		or not absolute(config.rex)
-		or not absolute(config.path)
-		or (config.login_path and config.login_path ~= config.path)
+		or (config.rex ~= nil and not absolute(config.rex))
+		or (config.path ~= "" and not absolute(config.path))
 		or (config.platform ~= "darwin" and config.platform ~= "linux")
 	then
 		error("Invalid Quick Open helper paths or platform", 0)
@@ -37,7 +36,14 @@ end
 
 function M.setup(opts, ctx)
 	assert(rex.plugin, "Quick Open requires Rex Server 1.1 with Lua block support")
-	local file = assert(io.open(ctx.module_dir .. "/version.txt", "r"))
+	-- Amber supplies module_dir. Plain Lua tests can load this file directly.
+	local dir = ctx and ctx.module_dir
+	if not dir then
+		local source = debug.getinfo(1, "S").source
+		dir = assert(source:match("^@(.*/?)rex/rex_quick_open%.lua$"), "Cannot locate Quick Open module")
+		dir = dir == "" and "." or dir:gsub("/$", "")
+	end
+	local file = assert(io.open(dir .. "/version.txt", "r"))
 	local version = file:read("*a"):match("^%s*(%S+)%s*$")
 	file:close()
 	assert(version, "Invalid Quick Open version.txt")
@@ -46,7 +52,7 @@ function M.setup(opts, ctx)
 		error("Quick Open needs an absolute opts.helper path", 0)
 	end
 	local config = plugin_info(opts.helper or "rex-quick-open", version)
-	local setup = dofile(ctx.module_dir .. "/rex/quick_open.lua")
+	local setup = dofile(dir .. "/rex/quick_open.lua")
 	setup(config)
 	rex.plugin({ name = "quick-open-block", module = "rex_quick_open.block" })
 end

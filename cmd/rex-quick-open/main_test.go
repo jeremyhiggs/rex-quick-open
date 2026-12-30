@@ -81,15 +81,16 @@ func TestPluginInfo(t *testing.T) {
 	}
 	rex := filepath.Join(home, "rex")
 	shell := filepath.Join(home, "shell")
-	for path, script := range map[string]string{rex: "exit 0", shell: "export PATH=\"$HOME\"; exec /bin/sh -c \"$2\""} {
-		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0755); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.WriteFile(rex, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\necho yes > \"$HOME/probe\"\nexport PATH=\"$HOME\"; exec /bin/sh -c \"$2\"\n"), 0755); err != nil {
+		t.Fatal(err)
 	}
 	t.Setenv("REX_QO_TEST_PLUGIN_INFO", "1")
 	t.Setenv("HOME", home)
 	t.Setenv("SHELL", shell)
-	for _, tc := range []struct{ path, login string }{{home + ":.:bin::", ""}, {"/missing", home}} {
+	for _, tc := range []struct{ path, clean, cli string }{{home + ":.:bin::", home, rex}, {"/missing", "/missing", ""}, {"", "", ""}} {
 		t.Setenv("PATH", tc.path)
 		out, err := exec.Command(link, "-test.run=^TestPluginInfo$").CombinedOutput()
 		if err != nil {
@@ -99,14 +100,24 @@ func TestPluginInfo(t *testing.T) {
 		if err := json.NewDecoder(bytes.NewReader(out)).Decode(&info); err != nil {
 			t.Fatal(err)
 		}
-		if info["helper"] != real || info["rex"] != rex || info["version"] != strings.TrimSpace(version) || info["path"] != home || info["login_path"] != tc.login || info["platform"] != runtime.GOOS {
+		if info["helper"] != real || info["rex"] != tc.cli || info["version"] != strings.TrimSpace(version) || info["path"] != tc.clean || info["platform"] != runtime.GOOS {
 			t.Fatalf("wrong plugin metadata: %v", info)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "probe")); !os.IsNotExist(err) {
+		t.Fatal("plugin-info ran shell startup files")
+	}
+	path, err := loginViewerPath(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loginInfo(path); got["rex"] != rex || got["path"] != home {
+		t.Fatalf("login lookup: %v", got)
 	}
 	if err := os.Remove(rex); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"plugin-info"}); err == nil || !strings.Contains(err.Error(), "cannot find Rex CLI") {
-		t.Fatalf("missing CLI error: %v", err)
+	if got := loginInfo(path); got["rex"] != "" || got["path"] != home {
+		t.Fatalf("missing CLI must not hide viewers: %v", got)
 	}
 }

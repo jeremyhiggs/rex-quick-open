@@ -248,7 +248,7 @@ var moduleRegistration = regexp.MustCompile(
 
 // Amber loads the Lua files from its checkout. Resolve the helper once so
 // a shim cannot pick a different version in the preview pane.
-func pluginInfo(ctx context.Context) error {
+func pluginInfo() error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -263,21 +263,22 @@ func pluginInfo(ctx context.Context) error {
 	}
 	if cli, err := exec.LookPath("rex"); err == nil && filepath.IsAbs(cli) {
 		info["rex"] = cli
-		return jsonOut(info)
 	}
-	path, err := loginViewerPath(ctx)
-	if err != nil {
-		return fmt.Errorf("cannot find Rex CLI on the server PATH or read the login shell PATH: %w", err)
-	}
+	return jsonOut(info)
+}
+
+func loginInfo(path string) map[string]string {
+	info := map[string]string{"path": path}
 	for _, dir := range filepath.SplitList(path) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
 		if cli, err := exec.LookPath(filepath.Join(dir, "rex")); err == nil {
 			info["rex"] = cli
-			info["path"] = path
-			info["login_path"] = path
-			return jsonOut(info)
+			break
 		}
 	}
-	return errors.New("cannot find Rex CLI on the server or login shell PATH")
+	return info
 }
 
 func register(args []string) error {

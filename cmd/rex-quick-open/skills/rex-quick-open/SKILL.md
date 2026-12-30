@@ -56,8 +56,11 @@ upgrade on that host.
 
 If Amber manages Quick Open, skip all `register` commands. Install the matching
 GitHub release executable on the Rex server's PATH or set `opts.helper` to its
-absolute path. Keep the Amber version pin in sync with the executable.
-Reload Rex and run `amber doctor` on that host.
+absolute path. For upgrades, change the Amber pin and reload Rex with the
+old executable in place. Run
+`amber update --no-reload jeremyhiggs/rex-quick-open@cmd/rex-quick-open`.
+After it succeeds, install the matching executable, reload Rex and run
+`amber doctor` on that host.
 
 For standalone installs, if you only need to register it, run `register` on the
 installed binary. Verify the release tag the user wants (for example,

@@ -111,9 +111,30 @@ does not download GitHub release assets. You need one extra file, the
    ```
 
 Rex must find the executable on the **server's PATH** or at the absolute path
-in `opts.helper`. Quick Open checks that the executable and Lua versions match
-before it registers any actions. To upgrade, update both versions, reload Rex,
-then run `amber update jeremyhiggs/rex-quick-open@cmd/rex-quick-open`.
+in `opts.helper`. The helper looks for the `rex` CLI on that PATH first, then
+tries the host's login shell. Quick Open checks that the executable and Lua
+versions match before it registers any actions.
+
+#### Upgrade with Amber
+
+1. Change the `version` pin in `init.lua` to the new release tag. Keep the
+   current executable in place. Reload Rex to read the pin, then update
+   the Lua checkout without a second reload.
+
+   ```sh
+   rex config reload
+   amber update --no-reload jeremyhiggs/rex-quick-open@cmd/rex-quick-open
+   ```
+
+2. Once the update succeeds, install the matching executable with mise or
+   from the verified archive. Update `opts.helper` if its path changed.
+3. Run `rex config reload`, then `amber doctor`. Check that **Quick Open File**
+   appears in the Rex palette.
+
+If the versions differ, Quick Open skips its actions. Check the tag in
+`init.lua`, the checkout in `amber list`, and the helper's `--version`.
+Match the executable to the checkout and reload Rex. If the checkout still
+uses the old tag, repeat the update step first.
 
 ### Install on a remote Rex host
 

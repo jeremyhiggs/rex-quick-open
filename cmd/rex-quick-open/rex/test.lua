@@ -65,6 +65,14 @@ do
 	assert(block)
 	plugin.setup({ helper = "/custom/bin/rex-quick-open" }, ctx)
 	assert(binary == "/custom/bin/rex-quick-open")
+
+	-- A reload with the wrong helper must leave no actions in the new config.
+	registered, block = {}, false
+	info.version = "next"
+	rejected({}, "found next")
+	info.version = expected
+	plugin.setup({}, ctx)
+	assert(block and registered.quick_open_file and registered.quick_open_mentioned_file)
 end
 local actions, launched, bindings = {}, {}, {}
 local root = "/worktree"

@@ -255,15 +255,12 @@ return function(config)
 			if chosen and location.cwd then
 				helper_args[3], helper_args[4] = thread, location.cwd
 			end
-			local raw = command_result(helper_args, nil, deadline)
-			local context = raw and rex.json.decode(raw)
-			if context then
-				if context.resumed then
-					checked(context.cwd, "Cannot determine the resumed Codex checkout")
-				end
-				location.cwd = context.cwd or location.cwd
-				thread = context.thread or thread
+			local context = decode(helper_args, nil, deadline)
+			if context.resumed then
+				checked(context.cwd, "Cannot determine the resumed Codex checkout")
 			end
+			location.cwd = context.cwd or location.cwd
+			thread = context.thread or thread
 			checked(location.cwd, "Cannot determine the originating pane's working directory")
 		end
 		return { worktree = worktree(location, deadline), cwd = location.cwd, thread = thread, host = host }
@@ -741,8 +738,16 @@ rex.stop(0)
 			local result = prepare_picker(args, deadline)
 			return result
 		elseif args.operation == "refresh" then
+			local host
+			if args.picker_id then
+				local pane = resolve_checkout(args, deadline)
+				host = pane.host
+				if pane.worktree.root ~= root then
+					return pane.worktree
+				end
+			end
 			local item = refresh_for_request(root, deadline)
-			return { root = root, count = item.count }
+			return { root = root, host = host, count = item.count }
 		elseif args.operation == "picker_search" then
 			local query, limit, offset = args.query or "", tostring(args.limit), tostring(args.offset or 0)
 			if args.mentioned then

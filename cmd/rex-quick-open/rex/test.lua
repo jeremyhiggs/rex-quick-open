@@ -25,6 +25,7 @@ local terminal_child
 local login_roots = 0
 local process_queries = 0
 local resumed_thread = "00000000-0000-7000-8000-000000000001"
+local context_failure
 local codex_context = { resumed = true, cwd = root, thread = resumed_thread }
 local selected_resume = false
 local catalog, native_request
@@ -109,7 +110,7 @@ rex = {
 				if argv[4] == resumed_thread and argv[5] == root then
 					return response({ resumed = true, cwd = root, thread = resumed_thread })
 				end
-				return response(codex_context)
+				return context_failure or response(codex_context)
 			end
 			if operation == "mentions" then
 				assert(argv[3] == root and argv[4] == root and argv[5] == resumed_thread)
@@ -488,6 +489,23 @@ assert(
 	actions.quick_open_file(ctx, { path = "src/main.go", action = "path" }).path == "/remote" .. root .. "/src/main.go"
 )
 terminal_child.cwd = root
+for _, failure in ipairs({ { timed_out = true }, { ok = false, stderr = "failed" }, { ok = true } }) do
+	context_failure = failure
+	assert(not pcall(actions.quick_open_backend, {}, prepare_resume), "failed context cannot use the parent checkout")
+end
+context_failure = nil
+codex_context = {}
+prepare_resume.mentioned = false
+assert(actions.quick_open_backend({}, prepare_resume).root == root, "empty context allows the shell checkout")
+local refresh_picker = {
+	operation = "refresh",
+	session_id = ctx.session_id,
+	block_id = ctx.block_id,
+	picker_id = "picker",
+	root = "/previous",
+}
+assert(actions.quick_open_backend({}, refresh_picker).root == root, "refresh detects a changed checkout")
+prepare_resume.mentioned = true
 codex_context = { resumed = true }
 local missing_thread, thread_error = pcall(actions.quick_open_backend, {}, prepare_resume)
 assert(not missing_thread and thread_error:find("resumed Codex checkout", 1, true), "do not guess the checkout")
@@ -792,7 +810,7 @@ rex = {
 			if on_refresh then
 				on_refresh()
 			end
-			return { result = {} }
+			return { result = { root = picker_root, host = "host" } }
 		end
 		if args.operation == "picker_search" then
 			queries[#queries + 1] = args.query
@@ -932,6 +950,15 @@ scan_pending = false
 timers[3]()
 assert(picker.cache.status == "2 of 2 matches" and picker.cache.index == 2)
 
+scan_pending = true
+reopen()
+picker.cache.matches = { { path = "hid-other.txt" }, { path = "later.txt" } }
+block_type.key(picker, { key = "down" })
+block_type.key(picker, { key = "up" })
+scan_pending = false
+timers[2]()
+assert(picker.cache.index == 2 and picker.cache.matches[2].path == "hid-other.txt", "keep the first file after sorting")
+
 timers = {}
 picker.cache = {}
 picker.options.query = "many"
@@ -1025,6 +1052,16 @@ end
 timer_count = #timers
 block_type.key(picker, { key = "ctrl+r" })
 assert(picker.cache.field.text == "hidq" and #timers == timer_count + 1, "refresh keeps newer searches")
+
+reopen()
+on_refresh = function()
+	block_type.key(picker, { key = "enter" })
+	assert(not picker.cache.menu, "cannot confirm a stale result during refresh")
+end
+picker_root = "/different-worktree"
+block_type.key(picker, { key = "ctrl+r" })
+assert(not picker.cache.field and #picker.cache.matches == 0 and next(selection(picker)) == nil)
+picker_root, on_refresh = root, nil
 
 local row_text = {}
 local frame = {

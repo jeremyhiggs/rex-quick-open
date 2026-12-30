@@ -29,7 +29,7 @@ end
 
 local function update_results(self, result, last_row)
 	local cache = self.cache
-	local selected = cache.index > 1 and cache.matches[cache.index]
+	local selected = cache.matches[cache.index]
 	cache.matches, cache.count = result.matches or {}, result.count
 	cache.index = last_row and math.max(1, #cache.matches) or 1
 	if selected then
@@ -355,7 +355,7 @@ local function key(self, event)
 	end
 	cache.path_error = nil
 	if event.key == "enter" then
-		if not (cache.refreshing and self.options.mentioned) then
+		if not cache.refreshing then
 			confirm(self)
 		end
 	elseif event.key == "up" or event.key == "down" then
@@ -395,22 +395,16 @@ local function key(self, event)
 		if cache.dismissed then
 			return
 		end
-		if mentioned then
-			if result and result.root == cache.root then
-				search(self, cache.offset)
-			else
-				cache.revision = cache.revision + 1
-				cache.matches, cache.index, cache.offset, cache.count = {}, 1, 0, 0
-				cache.field, cache.menu = nil, nil
-				cache.status = result and "Reopen Quick Open to load the current worktree"
-					or one_line(err) .. " · Reopen Quick Open"
-			end
+		if not result or result.root ~= cache.root or result.host ~= cache.host then
+			cache.revision = cache.revision + 1
+			cache.matches, cache.index, cache.offset, cache.count = {}, 1, 0, 0
+			cache.field, cache.menu, self.state.selection = nil, nil, nil
+			cache.status = result and "Reopen Quick Open to load the current worktree"
+				or one_line(err) .. " · Reopen Quick Open"
+		elseif mentioned then
+			search(self, cache.offset)
 		elseif revision == cache.revision then
-			if result then
-				search(self)
-			else
-				cache.status = one_line(err)
-			end
+			search(self)
 		end
 		self:redraw()
 	else

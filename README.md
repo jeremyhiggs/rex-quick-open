@@ -141,10 +141,12 @@ uses the old tag, repeat the update step first.
 
 ### Install on a remote Rex host
 
-Install and register Quick Open on the checkout host. If the desktop's Rex
-server provides the palette action, register Quick Open there too. Both
-servers need Rex Server 1.1.0 or later.
-Use `rex hosts check` and `rex -S HOST ls --json` to identify `HOST` and `SESSION`:
+Install Quick Open on the checkout host and on any desktop host that provides
+the palette action. Both servers need Rex Server 1.1.0 or later.
+On hosts that use [Amber](#install-with-amber), skip registration.
+
+For standalone installs, use `rex hosts check` and `rex -S HOST ls --json` to
+identify `HOST` and `SESSION`. Then run the following commands.
 
 ```sh
 rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise use -g github:jeremyhiggs/rex-quick-open@VERSION
@@ -295,8 +297,8 @@ is still available after the picker disappears, until you reopen Quick Open
 from that terminal.
 The result contains a Rex host ID, the worktree root, and the relative path.
 Add `--start-line N` and optionally `--end-line N` to the open command to
-include a one-based line range in the metadata. The selection method returns
-location metadata and grants no file permissions.
+include a one-based line range in the metadata. Line ranges do not change the
+preview position. The selection method grants no file permissions.
 
 ### Troubleshooting
 
@@ -306,7 +308,9 @@ location metadata and grants no file permissions.
   saved by `rex-quick-open register`. Run it again after PATH changes. With Amber,
   add the viewer directory to the Rex server's PATH and restart the server.
 - **Missing or stale file:** Press Ctrl+R in the picker.
-- **Missing picker block:** Run `rex-quick-open register` on the checkout host.
+- **Missing picker block:** With Amber, run `amber doctor` and check that the
+  [plugin and executable versions match](#upgrade-with-amber). For standalone
+  installs, run `rex-quick-open register` on the checkout host.
   For an alternate configuration or a stopped server, use `register --config PATH`.
   Reload that server after startup.
 

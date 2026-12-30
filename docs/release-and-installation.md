@@ -127,9 +127,16 @@ Turn on Dependabot alerts but turn off update PRs. Review and apply each update 
 
 ## Installation and registration
 
-Quick Open 0.3.0 requires **Rex Server 1.1.0 or later** on each host where
-you register it. Rex Server 1.1.0 previews with Lua block support also work,
-starting with preview 2.
+Quick Open 0.3.0 requires **Rex Server 1.1.0 or later** on each host that
+provides the action or runs the picker. Rex Server 1.1.0 previews with Lua
+block support also work, starting with preview 2.
+
+If you use [Amber](../README.md#install-with-amber), pin the Lua plugin and
+install the matching executable on each host. Skip standalone registration.
+Follow the [Amber upgrade steps](../README.md#upgrade-with-amber) to keep the
+two versions in sync.
+
+### Standalone installation
 
 Use the [mise GitHub backend](https://mise.jdx.dev/dev-tools/backends/github.html)
 to manage a specific version. For Rex Quick Open:

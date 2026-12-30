@@ -409,7 +409,11 @@ rex.exec.start = function(argv, opts)
 	children[#children + 1] = argv
 	return {}
 end
-assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", rex = "/server/rex", path = "/server" })
+assert(dofile("cmd/rex-quick-open/rex/rex_quick_open/actions.lua"))({
+	helper = "/helper",
+	rex = "/server/rex",
+	path = "/server",
+})
 local ctx = { session_id = "session", block_id = "origin", client_id = "client" }
 local first = actions.quick_open_file(ctx, { path = "other.md", viewer = "bat" })
 assert(menu_env.REX_QUICK_OPEN_VIEWER_PATH == "/server" and options.env == menu_env)
@@ -455,7 +459,11 @@ local origin = { operation = "picker_prepare", session_id = "session", block_id 
 local function search_request(query)
 	return { operation = "picker_search", root = root, query = query, limit = 50 }
 end
-assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", rex = "/server/rex", path = "/server" })
+assert(dofile("cmd/rex-quick-open/rex/rex_quick_open/actions.lua"))({
+	helper = "/helper",
+	rex = "/server/rex",
+	path = "/server",
+})
 local backend = actions.quick_open_backend
 assert(backend({}, origin).count > 0)
 assert(backend({}, search_request("")).partial)
@@ -470,7 +478,11 @@ expect_newer = false
 
 -- A newer failed scan must not discard an older successful scan, even if
 -- neither had populated a cache before starting.
-assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", rex = "/server/rex", path = "/server" })
+assert(dofile("cmd/rex-quick-open/rex/rex_quick_open/actions.lua"))({
+	helper = "/helper",
+	rex = "/server/rex",
+	path = "/server",
+})
 backend = actions.quick_open_backend
 failed_refresh_race = true
 assert(backend({}, { operation = "refresh", root = root }).count > 0)
@@ -493,7 +505,7 @@ rawset(os, "time", real_time)
 
 -- A missing CLI must not prevent viewer discovery or leave a pending refresh.
 do
-	local setup = dofile("cmd/rex-quick-open/rex/quick_open.lua")
+	local setup = dofile("cmd/rex-quick-open/rex/rex_quick_open/actions.lua")
 	local count = #children
 	local menu =
 		{ operation = "picker_viewers", root = root, session_id = "session", block_id = "origin", path = "other.md" }
@@ -512,7 +524,11 @@ do
 end
 
 -- A slow remote cold scan yields a partial snapshot and detached refresh.
-assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", rex = "rex", path = "/registered" })
+assert(dofile("cmd/rex-quick-open/rex/rex_quick_open/actions.lua"))({
+	helper = "/helper",
+	rex = "rex",
+	path = "/registered",
+})
 slow_scan = true
 origin.cross_host = true
 local initial = actions.quick_open_backend({}, origin)
@@ -631,7 +647,11 @@ foreground = { cwd = root }
 ctx.server = nil
 ctx.origin = "palette"
 platform = "macos"
-assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", rex = "rex", platform = "darwin" })
+assert(dofile("cmd/rex-quick-open/rex/rex_quick_open/actions.lua"))({
+	helper = "/helper",
+	rex = "rex",
+	platform = "darwin",
+})
 local before_actions = #launched
 local special = "-- [你好] notes.md"
 local revealed = actions.quick_open_file(ctx, { path = special, action = "finder" })
@@ -763,7 +783,11 @@ closed[mobile_preview.block_id] = true
 
 local reload_picker = actions.quick_open_file(ctx, {})
 assert(options.mobile_client_id == "client")
-assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", rex = "/server/rex", path = "/server" })
+assert(dofile("cmd/rex-quick-open/rex/rex_quick_open/actions.lua"))({
+	helper = "/helper",
+	rex = "/server/rex",
+	path = "/server",
+})
 local dismiss_reload = {
 	operation = "picker_focus",
 	session_id = "session",
@@ -789,7 +813,11 @@ local request = { operation = "picker_prepare", session_id = "session", block_id
 local prepared = actions.quick_open_backend({}, request)
 assert(prepared.root == root and prepared.host == "host")
 local sibling = actions.quick_open_file({ session_id = "session", block_id = "sibling" }, {})
-assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", rex = "/server/rex", path = "/server" })
+assert(dofile("cmd/rex-quick-open/rex/rex_quick_open/actions.lua"))({
+	helper = "/helper",
+	rex = "/server/rex",
+	path = "/server",
+})
 server_focus = "sibling"
 actions.quick_open_backend({}, launch_request)
 assert(server_focus == "origin", "a desktop picker can restore focus after reload")

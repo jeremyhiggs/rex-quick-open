@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-//go:embed rex/quick_open.lua
+//go:embed rex/rex_quick_open/actions.lua
 var plugin []byte
 
 //go:embed rex/rex_quick_open/block.lua

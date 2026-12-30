@@ -52,7 +52,7 @@ function M.setup(opts, ctx)
 		error("Quick Open needs an absolute opts.helper path", 0)
 	end
 	local config = plugin_info(opts.helper or "rex-quick-open", version)
-	local setup = dofile(dir .. "/rex/quick_open.lua")
+	local setup = dofile(dir .. "/rex/rex_quick_open/actions.lua")
 	setup(config)
 	rex.plugin({ name = "quick-open-block", module = "rex_quick_open.block" })
 end

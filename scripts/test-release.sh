@@ -50,6 +50,8 @@ expect_failure env RELEASE_NOTES=$' \n\t' mise --cd "$root" run release:check-no
 RELEASE_NOTES='Release notes' mise --cd "$root" run release:check-notes
 
 # Require a manifest with all four nonempty release binaries.
+version=$(cat "$root/cmd/rex-quick-open/version.txt")
+archive="rex-quick-open_${version}_darwin_amd64.tar.gz"
 mkdir assets
 expect_failure bash "$root/scripts/release-assets.sh" write assets
 for platform in darwin linux; do
@@ -60,23 +62,38 @@ for platform in darwin linux; do
 done
 bash "$root/scripts/release-assets.sh" write assets
 bash "$root/scripts/release-assets.sh" check assets
+cp assets/SHA256SUMS first
+touch -t 202501010000 assets/rex-quick-open-*
+bash "$root/scripts/release-assets.sh" write assets
+cmp first assets/SHA256SUMS
+mkdir dist extracted
+cp assets/*.tar.gz assets/SHA256SUMS dist/
+for file in dist/*.tar.gz; do
+  test "$(tar -tzf "$file")" = rex-quick-open
+  tar -xzf "$file" -C extracted
+  test -x extracted/rex-quick-open
+  target=${file##*"$version"_}
+  target=${target%.tar.gz}
+  cmp "assets/rex-quick-open-${target/_/-}" extracted/rex-quick-open
+done
 test "$(wc -l <assets/SHA256SUMS)" -eq 4
 (cd assets && shasum -a 256 --check --strict SHA256SUMS)
 cp assets/SHA256SUMS complete-manifest
 head -n 3 complete-manifest >assets/SHA256SUMS
 expect_failure bash "$root/scripts/release-assets.sh" check assets
 cp complete-manifest assets/SHA256SUMS
-printf tampered >assets/rex-quick-open-darwin-amd64
+printf tampered >"assets/$archive"
+expect_failure bash "$root/scripts/release-assets.sh" check assets
+: >"assets/$archive"
 expect_failure bash "$root/scripts/release-assets.sh" check assets
 : >assets/rex-quick-open-darwin-amd64
 expect_failure bash "$root/scripts/release-assets.sh" write assets
-expect_failure bash "$root/scripts/release-assets.sh" check assets
 
 # Exercise Git's tag protection against a disposable local remote, and the
 # release-state guards against a fake GitHub CLI. No network is needed.
 git init -q --bare --object-format=sha256 "$tmp/remote.git"
 git remote add origin "$tmp/remote.git"
-mkdir bin dist
+mkdir bin
 cat >bin/gh <<'EOF'
 #!/bin/sh
 case "$*" in
@@ -94,8 +111,6 @@ case "$*" in
 esac
 EOF
 chmod +x bin/gh
-printf fixture >dist/binary
-(cd dist && shasum -a 256 binary >SHA256SUMS)
 export PATH="$tmp/bin:$PATH" FIXTURE_REMOTE="$tmp/remote.git" GITHUB_REPOSITORY=fixture/repo GITHUB_SHA="$versioned" RELEASE_TAG=v0.1.0 GITHUB_OUTPUT="$tmp/output"
 
 run_prepare() {
@@ -123,7 +138,7 @@ expect_failure env SCENARIO=new GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/h
 expect_failure env SCENARIO=new GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/feature bash "$root/scripts/release-state.sh" prepare
 expect_failure env SCENARIO=new GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main RELEASE_TAG=invalid bash "$root/scripts/release-state.sh" prepare
 test ! -s output
-printf tampered >dist/binary
+printf tampered >"dist/$archive"
 expect_failure run_prepare new
 test ! -s output
 echo 'Release tests passed'

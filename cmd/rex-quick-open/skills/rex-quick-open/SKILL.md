@@ -74,21 +74,22 @@ block it returns.
 ### Install a verified binary
 
 If the host lacks mise or cannot reach GitHub, run `uname -sm` on the host.
-Use the OS and CPU type to pick `rex-quick-open-{darwin,linux}-{amd64,arm64}`.
+Use the OS and CPU type to pick `rex-quick-open_VERSION_{darwin,linux}_{amd64,arm64}.tar.gz`.
 Use `arm64` on Apple Silicon and `amd64` on Intel.
 
-Create a local folder for the download. For Linux AMD64, run:
+Create an empty local folder. Verify the archive before you extract it. For Linux AMD64, run:
 
 ```sh
-gh release download v0.3.0 --repo jeremyhiggs/rex-quick-open --pattern rex-quick-open-linux-amd64 --pattern SHA256SUMS --dir DOWNLOAD_DIR
-gh release verify-asset v0.3.0 DOWNLOAD_DIR/rex-quick-open-linux-amd64 --repo jeremyhiggs/rex-quick-open
-rex --autostart=false -S HOST cp -s SESSION DOWNLOAD_DIR/rex-quick-open-linux-amd64 :REMOTE_BIN_DIR/rex-quick-open
+gh release download v0.3.0 --repo jeremyhiggs/rex-quick-open --pattern rex-quick-open_0.3.0_linux_amd64.tar.gz --pattern SHA256SUMS --dir DOWNLOAD_DIR
+gh release verify-asset v0.3.0 DOWNLOAD_DIR/rex-quick-open_0.3.0_linux_amd64.tar.gz --repo jeremyhiggs/rex-quick-open
+tar -xzf DOWNLOAD_DIR/rex-quick-open_0.3.0_linux_amd64.tar.gz -C DOWNLOAD_DIR rex-quick-open
+rex --autostart=false -S HOST cp -s SESSION DOWNLOAD_DIR/rex-quick-open :REMOTE_BIN_DIR/rex-quick-open
 rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- chmod +x REMOTE_BIN_DIR/rex-quick-open
 rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- REMOTE_BIN_DIR/rex-quick-open register
 ```
 
 If you lack `gh release verify-asset`, use `sha256sum` or `shasum -a 256`.
-Check the result against the binary's entry in `SHA256SUMS`.
+Check the result against the archive's entry in `SHA256SUMS`.
 If the checksums do not match, stop.
 
 Find the user's home directory on the host first. Replace `REMOTE_BIN_DIR`

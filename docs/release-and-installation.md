@@ -56,11 +56,12 @@ You can keep the same version. Bump it to ship a release from `main`.
    review any workflow changes. Choose **Review deployments**, select
    **pre-merge-verification**, then choose **Approve and deploy**.
    This lets the package job start. It publishes nothing.
-3. A fresh Linux runner builds the four binaries and their
-   [checksums](../scripts/release-assets.sh) with the pinned Go toolchain.
-   Each native runner downloads the same artifact by ID, checks the manifest,
-   runs the CLI and verifies its version and skill output. Apple Silicon also
-   checks the ad hoc signature.
+3. A fresh Linux runner builds four binaries with the pinned Go toolchain.
+   It packs each as `rex-quick-open_VERSION_OS_ARCH.tar.gz` and writes
+   [checksums](../scripts/release-assets.sh) for the archives to `SHA256SUMS`.
+   Each native runner downloads the same artifact by ID and checks the manifest.
+   It extracts `rex-quick-open` from the archive root and checks its version and
+   skill output. Apple Silicon also checks the ad hoc signature.
 4. Wait for `merge-readiness`. It requires success from validation, the release
    plan, approval, packaging and all native checks. Each push cancels the old
    PR run and requires fresh approval. Update the branch if `main` advances.
@@ -94,7 +95,7 @@ An unchanged version skips packaging and publication on `main`.
 Only the publish job has write access. It downloads the verified artifact by ID,
 checks the manifest and pushes the lightweight `vX.Y.Z` tag without force.
 Git rejects a tag that points elsewhere. [GH Release](https://github.com/softprops/action-gh-release)
-uploads the binaries and checksums to a draft and publishes the changelog notes.
+uploads the archives and checksums to a draft and publishes the changelog notes.
 
 GitHub is the sole publisher of official binaries. Local cross-builds are
 preflight checks, not release artifacts. Enable
@@ -111,7 +112,7 @@ Use `mise run test:release` to test release detection and safety checks without
 publishing. CI calls the named `release:*` tasks from [mise.toml](../mise.toml).
 Only `release:prepare` can create a tag, and only during a push to `main`.
 The `test:release-binary` task uses the same complete manifest check as
-`test:package`, then executes the binary for `PLATFORM` and `ARCH`.
+`test:package`, then extracts and runs the binary for `PLATFORM` and `ARCH`.
 See [repository instructions](../AGENTS.md) for code and prose linting.
 
 You can build from source. Mac builds lack Developer ID signatures and
@@ -140,7 +141,7 @@ mise x -- rex-quick-open register
 
 Mise installs the binary for the host and tracks the global version.
 You need read access to the repo for private releases. If mise is not on the
-host, download the binary and verify it. Put it at a path that will not change.
+host, verify the downloaded archive before you extract it. Keep the executable at a stable path.
 Do not add install scripts or Homebrew taps.
 
 The [register command](../cmd/rex-quick-open/register.go) must do the following:

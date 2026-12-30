@@ -45,19 +45,21 @@ For a private repo, [set up a GitHub token for mise](https://mise.jdx.dev/dev-to
 
 ### Install without mise
 
-Download the matching binary and `SHA256SUMS` from
+Download the matching `.tar.gz` archive and `SHA256SUMS` from
 [GitHub Releases](https://github.com/jeremyhiggs/rex-quick-open/releases).
 Choose `darwin` or `linux` and `arm64` (Apple Silicon or ARM64)
 or `amd64` (Intel or x86-64).
-Verify the binary against its SHA-256 checksum before running it.
+Verify the archive before you extract it. Stop if the check fails.
 
 For example, on an Apple Silicon Mac:
 
 ```sh
-mkdir -p ~/.local/bin
-cp rex-quick-open-darwin-arm64 ~/.local/bin/rex-quick-open
-chmod +x ~/.local/bin/rex-quick-open
-~/.local/bin/rex-quick-open register
+archive=rex-quick-open_0.3.0_darwin_arm64.tar.gz
+awk -v file="$archive" '$2 == file' SHA256SUMS | shasum -a 256 --check --strict - &&
+  tar -xzf "$archive" rex-quick-open &&
+  mkdir -p ~/.local/bin &&
+  install -m 755 rex-quick-open ~/.local/bin/rex-quick-open &&
+  ~/.local/bin/rex-quick-open register
 ```
 
 Mac builds are not signed with a Developer ID or notarized. Gatekeeper can
@@ -76,7 +78,7 @@ rex --autostart=false -S HOST run -s SESSION --focus=false --wait -- mise x -- r
 ```
 
 If the remote host cannot use mise or access releases, use `rex cp` instead.
-Verify the binary before copying it. See [remote host setup](cmd/rex-quick-open/skills/rex-quick-open/SKILL.md#set-up-a-remote-host).
+Verify the archive, then copy the executable. See [remote host setup](cmd/rex-quick-open/skills/rex-quick-open/SKILL.md#set-up-a-remote-host).
 
 ## Usage
 
@@ -262,8 +264,8 @@ Run `mise run bench` to measure the Go matcher and Git discovery.
 
 Run `mise install`, `mise run format`, and `mise run validate`.
 See [repository instructions](AGENTS.md) for lint and maintainability checks.
-GitHub CI builds four binary variants, verifies their checksums, and runs the
-native Mac binaries. Sample builds passed live tests on Apple Silicon and Linux
+GitHub CI verifies the checksums of all four archives, then extracts and runs
+each executable on its target platform. Sample builds passed live tests on Apple Silicon and Linux
 x86-64. The tests included a preview from Mac to a Linux host.
 
 To install from source, run `mise run build`. Copy the executable from `dist/`

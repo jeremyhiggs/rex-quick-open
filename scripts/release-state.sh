@@ -13,7 +13,7 @@ prepare() {
     echo '::error::Release preparation requires a push to main' >&2
     exit 1
   }
-  (cd dist && shasum -a 256 --check --strict SHA256SUMS)
+  bash "$(dirname "$0")/release-assets.sh" check dist
   test "$(git rev-parse --verify --end-of-options "$GITHUB_SHA^{commit}")" = "$GITHUB_SHA"
   # Git rejects a non-forced update to an existing tag.
   git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \

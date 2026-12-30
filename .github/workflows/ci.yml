@@ -95,6 +95,7 @@ jobs:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -105,15 +106,17 @@ jobs:
           install_args: go
           cache: false
       - run: mise run package
+      - id: version
+        run: echo "version=$(cat cmd/rex-quick-open/version.txt)" >> "$GITHUB_OUTPUT"
       - id: upload
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: rex-quick-open-binaries
+          name: rex-quick-open-archives
           path: |
-            dist/rex-quick-open-darwin-amd64
-            dist/rex-quick-open-darwin-arm64
-            dist/rex-quick-open-linux-amd64
-            dist/rex-quick-open-linux-arm64
+            dist/rex-quick-open_${{ steps.version.outputs.version }}_darwin_amd64.tar.gz
+            dist/rex-quick-open_${{ steps.version.outputs.version }}_darwin_arm64.tar.gz
+            dist/rex-quick-open_${{ steps.version.outputs.version }}_linux_amd64.tar.gz
+            dist/rex-quick-open_${{ steps.version.outputs.version }}_linux_arm64.tar.gz
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
@@ -200,7 +203,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ needs.release-plan.outputs.release-tag }}
         run: mise run release:prepare
-      - name: Publish verified release binaries
+      - name: Publish verified release archives
         if: steps.verify.outputs.publish == 'true'
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
@@ -209,10 +212,10 @@ jobs:
           body: ${{ needs.release-plan.outputs.release-notes }}
           fail_on_unmatched_files: true
           files: |
-            dist/rex-quick-open-darwin-amd64
-            dist/rex-quick-open-darwin-arm64
-            dist/rex-quick-open-linux-amd64
-            dist/rex-quick-open-linux-arm64
+            dist/rex-quick-open_${{ needs.package.outputs.version }}_darwin_amd64.tar.gz
+            dist/rex-quick-open_${{ needs.package.outputs.version }}_darwin_arm64.tar.gz
+            dist/rex-quick-open_${{ needs.package.outputs.version }}_linux_amd64.tar.gz
+            dist/rex-quick-open_${{ needs.package.outputs.version }}_linux_arm64.tar.gz
             dist/SHA256SUMS
       - name: Verify immutable release
         env:

@@ -47,6 +47,8 @@ func showMedia(ctx context.Context, command *exec.Cmd, video bool) error {
 		player.Stdout = command.Stdout
 		if video {
 			player.Env = append(player.Env, "TIMG_ALLOW_FRAME_SKIP=0")
+			// A wrapper can exit while its child still holds the stdout pipe.
+			player.WaitDelay = 400 * time.Millisecond
 			player.Stdout = frames
 		}
 		if err := player.Start(); err != nil {

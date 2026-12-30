@@ -257,15 +257,10 @@ func pluginInfo() error {
 	if err != nil {
 		return err
 	}
-	info := pathInfo(absolutePathList(os.Getenv("PATH")))
-	info["version"] = strings.TrimSpace(version)
-	info["helper"] = exe
-	info["platform"] = runtime.GOOS
-	return jsonOut(info)
-}
-
-func pathInfo(path string) map[string]string {
-	info := map[string]string{"path": path}
+	path := absolutePathList(os.Getenv("PATH"))
+	info := map[string]string{
+		"version": strings.TrimSpace(version), "helper": exe, "platform": runtime.GOOS, "path": path,
+	}
 	for _, dir := range filepath.SplitList(path) {
 		if !filepath.IsAbs(dir) {
 			continue
@@ -275,7 +270,7 @@ func pathInfo(path string) map[string]string {
 			break
 		}
 	}
-	return info
+	return jsonOut(info)
 }
 
 func register(args []string) error {

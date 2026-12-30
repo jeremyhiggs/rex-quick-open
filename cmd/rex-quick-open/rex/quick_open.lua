@@ -1,8 +1,6 @@
 return function(config)
 	local helper = assert(config.helper, "Quick Open requires the installed helper path")
-	local rex_cli = config.rex
-	local env = config.path and { PATH = config.path } or nil
-	local cli_env = env
+	local env = config.path and { PATH = config.path, REX_QUICK_OPEN_VIEWER_PATH = config.path } or nil
 	local terminal = "com.superlogical.terminal"
 	local picker = "com.github.jeremyhiggs.quick-open.picker"
 	local file_viewer = "com.superlogical.viewer.file"
@@ -20,50 +18,11 @@ return function(config)
 		return value
 	end
 
-	-- Viewers and the Rex CLI share one login shell lookup per config load.
-	local cached_env, login_error
-	local function viewer_environment(deadline)
-		if cached_env then
-			return cached_env
-		end
-		local environment = { PATH = config.path, REX_QUICK_OPEN_VIEWER_PATH = config.path }
-		if deadline and deadline - os.time() < 3 then
-			return environment
-		end
-		local result, err = rex.exec({ helper, "viewer-path", "--json" }, { timeout = 3, text = false })
-		local login = result and result.ok and not result.timed_out and rex.json.decode(result.stdout)
-		if login and login.path then
-			environment.REX_QUICK_OPEN_VIEWER_PATH = login.path
-			if not rex_cli and login.rex and login.rex:sub(1, 1) == "/" then
-				rex_cli = login.rex
-				cli_env = { PATH = login.path }
-			end
-		else
-			login_error = err
-				or (result and result.timed_out and "Login shell timed out.")
-				or "Could not read the login shell PATH."
-		end
-		cached_env = environment
-		return environment
-	end
-
-	local function require_cli(deadline)
-		if not rex_cli then
-			viewer_environment(deadline)
-			if not cached_env then
-				error(timed_out, 0)
-			end
-			if not rex_cli then
-				local reason = login_error or "The login shell PATH also lacks rex."
-				error(
-					"Cannot find the Rex CLI on the server PATH. "
-						.. reason
-						.. " Add rex to PATH and run rex config reload.",
-					0
-				)
-			end
-		end
-		return rex_cli
+	local function require_cli()
+		return checked(
+			config.rex,
+			"Cannot find rex on the server PATH. Add its directory to the Rex server PATH and restart the server."
+		)
 	end
 
 	local function preview_label(path)
@@ -81,13 +40,13 @@ return function(config)
 		return prefix .. path
 	end
 
-	local function command_result(argv, stdin, deadline, environment)
+	local function command_result(argv, stdin, deadline)
 		local timeout = deadline and deadline - os.time() or 25
 		if timeout <= 0 then
 			return nil, timed_out
 		end
 		table.insert(argv, 1, helper)
-		local result, err = rex.exec(argv, { stdin = stdin, timeout = timeout, text = false, env = environment or env })
+		local result, err = rex.exec(argv, { stdin = stdin, timeout = timeout, text = false, env = env })
 		if not result then
 			return nil, err or "Quick Open helper failed"
 		end
@@ -100,12 +59,12 @@ return function(config)
 		return result.stdout
 	end
 
-	local function command(argv, stdin, deadline, environment)
-		return checked(command_result(argv, stdin, deadline, environment))
+	local function command(argv, stdin, deadline)
+		return checked(command_result(argv, stdin, deadline))
 	end
 
-	local function decode(argv, stdin, deadline, environment)
-		return checked(rex.json.decode(command(argv, stdin, deadline, environment)))
+	local function decode(argv, stdin, deadline)
+		return checked(rex.json.decode(command(argv, stdin, deadline)))
 	end
 
 	local function scan(root, kind, deadline)
@@ -160,7 +119,7 @@ return function(config)
 
 	-- The short-lived child invokes a separate server action. It updates the
 	-- same in-memory cache while the picker stays responsive.
-	local function start_refresh(root, deadline)
+	local function start_refresh(root)
 		if active_refresh(root) then
 			return true
 		end
@@ -168,7 +127,7 @@ return function(config)
 		if not endpoint then
 			return false
 		end
-		local cli = require_cli(deadline)
+		local cli = require_cli()
 		local marker = { started = os.time() }
 		refreshing[root] = marker
 		local args =
@@ -186,7 +145,7 @@ return function(config)
 			args,
 		}, {
 			detach = true,
-			env = cli_env,
+			env = env,
 			stdout = false,
 			stderr = false,
 			timeout = 30,
@@ -201,7 +160,7 @@ return function(config)
 		local item, err = refresh(root, deadline)
 		if not item then
 			if err == timed_out and deadline then
-				if start_refresh(root, deadline) then
+				if start_refresh(root) then
 					error("Refresh continues in the background; reopen Quick Open when ready", 0)
 				end
 				error("Refresh timed out and could not restart; retry Quick Open", 0)
@@ -333,7 +292,7 @@ return function(config)
 				snapshot(root, (tracked or "") .. (other or ""), other ~= nil)
 			end
 		end
-		start_refresh(root, deadline)
+		start_refresh(root)
 		return cache[root].count
 	end
 
@@ -405,13 +364,12 @@ return function(config)
 	end
 
 	local function viewer_menu(root, path, viewer, deadline, linked)
-		local environment = viewer_environment(deadline)
 		local argv = { file_helper("viewer-menu", linked), root, path, viewer }
-		return decode(argv, nil, deadline, environment), environment
+		return decode(argv, nil, deadline)
 	end
 
 	local function terminal_preview(root, path, viewer, deadline, linked)
-		local menu, viewer_env = viewer_menu(root, path, viewer, deadline, linked)
+		local menu = viewer_menu(root, path, viewer, deadline, linked)
 		if menu.preview_error then
 			error(menu.preview_error, 0)
 		end
@@ -424,7 +382,7 @@ return function(config)
 						command = { helper, file_helper("preview", linked), root, path, item.id },
 						cwd = root,
 						shell = "none",
-						env = viewer_env,
+						env = env,
 						exit = { on_completion = true },
 					},
 				}
@@ -725,7 +683,7 @@ rex.stop(0)
 		local session = args.session_id
 		local endpoint = checked(primary_endpoint(), "Cannot connect to the checkout host's Rex server")
 		local payload = checked(rex.json.encode({ path = path.path }))
-		local cli = require_cli(deadline)
+		local cli = require_cli()
 		local browser = checked(rex.session.new_layer({
 			session_id = session,
 			window_id = anchor.window_id,
@@ -750,7 +708,7 @@ rex.stop(0)
 			copy_browser_selection,
 			"--args",
 			payload,
-		}, { timeout = 4, env = cli_env })
+		}, { timeout = 4, env = env })
 		local closed, close_error = rex.call("block.close", target)
 		if not copied or not copied.ok then
 			error((copied and copied.stderr ~= "" and copied.stderr) or err or "Could not copy path", 0)

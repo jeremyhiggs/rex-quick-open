@@ -109,17 +109,4 @@ func TestPluginInfo(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, "probe")); !os.IsNotExist(err) {
 		t.Fatal("plugin-info ran shell startup files")
 	}
-	path, err := loginViewerPath(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := pathInfo(path); got["rex"] != rex || got["path"] != home {
-		t.Fatalf("login lookup: %v", got)
-	}
-	if err := os.Remove(rex); err != nil {
-		t.Fatal(err)
-	}
-	if got := pathInfo(path); got["rex"] != "" || got["path"] != home {
-		t.Fatalf("missing CLI must not hide viewers: %v", got)
-	}
 }

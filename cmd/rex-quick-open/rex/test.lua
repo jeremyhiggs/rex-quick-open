@@ -87,9 +87,6 @@ local children = {}
 local no_worktree = false
 local remote_calls = 0
 local viewer_checks = 0
-local path_checks, login_path = 0, "/login/tools:/bin"
----@type string?
-local login_cli = "/login/tools/rex"
 local menu_env, scan_env, child_env
 local file_actions = {}
 local close_race, slow_scan, refresh_race = false, false, false
@@ -172,7 +169,7 @@ rex = {
 	},
 	exec = setmetatable({}, {
 		__call = function(_, argv, opts)
-			if argv[1] == login_cli then
+			if argv[1] == "/server/rex" then
 				assert(argv[7] == "do" and argv[9] == "session" and argv[11] == "clipboard")
 				clipboard_path = argv[15].path
 				return response("")
@@ -242,15 +239,6 @@ rex = {
 						{ title = "main.go", directory = "src", path = "src/main.go" },
 					},
 				})
-			end
-			if operation == "viewer-path" then
-				assert(opts.env == nil and opts.timeout <= 3)
-				path_checks = path_checks + 1
-				if login_path == "" then
-					return { ok = false, timed_out = true }
-				end
-				assert(argv[3] == "--json")
-				return response({ path = login_path, rex = login_cli })
 			end
 			if operation == "viewer-menu" then
 				menu_env = opts.env
@@ -421,17 +409,17 @@ rex.exec.start = function(argv, opts)
 	children[#children + 1] = argv
 	return {}
 end
-assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
+assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", rex = "/server/rex", path = "/server" })
 local ctx = { session_id = "session", block_id = "origin", client_id = "client" }
 local first = actions.quick_open_file(ctx, { path = "other.md", viewer = "bat" })
-assert(menu_env.REX_QUICK_OPEN_VIEWER_PATH == login_path and options.env == menu_env)
+assert(menu_env.REX_QUICK_OPEN_VIEWER_PATH == "/server" and options.env == menu_env)
 assert(first.block_id == "preview1" and first.path == "other.md")
 assert(launched[1].layout.block.label == "Quick Open File — other.md")
 assert(options.shell == "none" and options.command[4] == "other.md")
 assert(options.exit.on_completion == true, "preview must close when the viewer exits")
 assert(launched[1].focus and #performed == 0, "CLI callers use exact server focus")
 local second = actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
-assert(path_checks == 1 and menu_env == options.env and menu_env.REX_QUICK_OPEN_VIEWER_PATH == login_path)
+assert(menu_env == options.env and menu_env.REX_QUICK_OPEN_VIEWER_PATH == "/server")
 assert(second.block_id == "preview2" and #launched == 2)
 assert(viewer_checks == 2, "explicit viewer must be validated only at launch")
 assert(launched[2].layout.block.label == "Quick Open File — src/main.go")
@@ -467,7 +455,7 @@ local origin = { operation = "picker_prepare", session_id = "session", block_id 
 local function search_request(query)
 	return { operation = "picker_search", root = root, query = query, limit = 50 }
 end
-assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
+assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", rex = "/server/rex", path = "/server" })
 local backend = actions.quick_open_backend
 assert(backend({}, origin).count > 0)
 assert(backend({}, search_request("")).partial)
@@ -482,7 +470,7 @@ expect_newer = false
 
 -- A newer failed scan must not discard an older successful scan, even if
 -- neither had populated a cache before starting.
-assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
+assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", rex = "/server/rex", path = "/server" })
 backend = actions.quick_open_backend
 failed_refresh_race = true
 assert(backend({}, { operation = "refresh", root = root }).count > 0)
@@ -503,58 +491,27 @@ backend({}, origin)
 assert(#children == child_count + 1, "expired marker must allow another refresh")
 rawset(os, "time", real_time)
 
--- A tight remote deadline must not set the cache for the next viewer menu.
-do
-	assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", path = "/registered" })
-	local request = {
-		operation = "picker_viewers",
-		session_id = "session",
-		block_id = "origin",
-		root = root,
-		path = "other.md",
-		cross_host = true,
-	}
-	local probes = path_checks
-	local clock = 0
-	rawset(os, "time", function()
-		local start = clock
-		clock = 4
-		return start
-	end)
-	actions.quick_open_backend({}, request)
-	rawset(os, "time", real_time)
-	assert(menu_env.REX_QUICK_OPEN_VIEWER_PATH == "/registered" and path_checks == probes)
-	actions.quick_open_backend({}, request)
-	assert(menu_env.REX_QUICK_OPEN_VIEWER_PATH == login_path and path_checks == probes + 1)
-end
-
 -- A missing CLI must not prevent viewer discovery or leave a pending refresh.
 do
 	local setup = dofile("cmd/rex-quick-open/rex/quick_open.lua")
-	local probes, count = path_checks, #children
+	local count = #children
 	local menu =
 		{ operation = "picker_viewers", root = root, session_id = "session", block_id = "origin", path = "other.md" }
-	login_cli = nil
 	setup({ helper = "/helper", path = "/server" })
-	assert(path_checks == probes)
 	for _ = 1, 2 do
 		local ok, message = pcall(actions.quick_open_backend, {}, origin)
-		assert(not ok and message:find("server PATH", 1, true) and message:find("login shell PATH", 1, true))
+		assert(not ok and message:find("server PATH", 1, true))
 	end
 	actions.quick_open_backend({}, menu)
-	assert(menu_env.REX_QUICK_OPEN_VIEWER_PATH == login_path and path_checks == probes + 1 and #children == count)
-	login_cli = "/login/tools/rex"
-	setup({ helper = "/helper", path = "/server" })
+	assert(menu_env.REX_QUICK_OPEN_VIEWER_PATH == "/server" and #children == count)
+	setup({ helper = "/helper", path = "/server", rex = "/server/rex" })
 	actions.quick_open_backend({}, origin)
-	assert(children[#children][1] == login_cli and child_env.PATH == login_path)
+	assert(children[#children][1] == "/server/rex" and child_env.PATH == "/server")
 	actions.quick_open_backend({}, { operation = "refresh", root = root })
 	assert(scan_env.PATH == "/server")
-	actions.quick_open_backend({}, menu)
-	assert(path_checks == probes + 2)
 end
 
 -- A slow remote cold scan yields a partial snapshot and detached refresh.
-login_path = ""
 assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", rex = "rex", path = "/registered" })
 slow_scan = true
 origin.cross_host = true
@@ -572,7 +529,6 @@ client_actions = { { name = "pane.focus.right" } }
 local ios = actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
 assert(launched[#launched].focus and performed[1] == "pane.focus.right")
 assert(menu_env.REX_QUICK_OPEN_VIEWER_PATH == "/registered" and options.env == menu_env)
-login_path = "/new/tools:/bin"
 closed[ios.block_id] = true
 ctx.server = nil
 local local_ios = actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
@@ -807,7 +763,7 @@ closed[mobile_preview.block_id] = true
 
 local reload_picker = actions.quick_open_file(ctx, {})
 assert(options.mobile_client_id == "client")
-assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
+assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", rex = "/server/rex", path = "/server" })
 local dismiss_reload = {
 	operation = "picker_focus",
 	session_id = "session",
@@ -833,7 +789,7 @@ local request = { operation = "picker_prepare", session_id = "session", block_id
 local prepared = actions.quick_open_backend({}, request)
 assert(prepared.root == root and prepared.host == "host")
 local sibling = actions.quick_open_file({ session_id = "session", block_id = "sibling" }, {})
-assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
+assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", rex = "/server/rex", path = "/server" })
 server_focus = "sibling"
 actions.quick_open_backend({}, launch_request)
 assert(server_focus == "origin", "a desktop picker can restore focus after reload")

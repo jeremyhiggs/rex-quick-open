@@ -128,36 +128,6 @@ func leafArgs(p string, text bool, header []byte) []string {
 	return nil
 }
 
-// Read only PATH. Shell startup files may print banners or set private variables.
-func loginViewerPath(ctx context.Context) (string, error) {
-	shell := os.Getenv("SHELL")
-	home, err := os.UserHomeDir()
-	if err != nil || !filepath.IsAbs(home) || !filepath.IsAbs(shell) {
-		return "", fmt.Errorf("expected absolute HOME and SHELL")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, shell, "-lic", `printf '\000%s\000' "$PATH"`)
-	cmd.Dir = home
-	// Let the shell build PATH from its defaults and login files.
-	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(s string) bool { return strings.HasPrefix(s, "PATH=") })
-	cmd.WaitDelay = 250 * time.Millisecond
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	_, rest, _ := strings.Cut(string(out), "\x00")
-	path, _, ok := strings.Cut(rest, "\x00")
-	if !ok {
-		return "", fmt.Errorf("missing login shell PATH")
-	}
-	path = absolutePathList(path)
-	if path == "" {
-		return "", fmt.Errorf("empty login shell PATH")
-	}
-	return path, nil
-}
-
 func absolutePathList(path string) string {
 	var dirs []string
 	for _, dir := range filepath.SplitList(path) {

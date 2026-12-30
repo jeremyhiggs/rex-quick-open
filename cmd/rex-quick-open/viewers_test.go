@@ -12,31 +12,6 @@ import (
 	"time"
 )
 
-func TestLoginViewerPath(t *testing.T) {
-	home := t.TempDir()
-	shell := filepath.Join(home, "login shell")
-	t.Setenv("SHELL", shell)
-	t.Setenv("HOME", home)
-	t.Setenv("PATH", "/stale")
-	script := "#!/bin/sh\n" +
-		"test \"$1\" = -lic && test \"$PWD\" -ef \"$HOME\" || exit 1\n" +
-		"printf 'startup message'\n" +
-		"case \":$PATH:\" in *:/stale:*) exit 1;; esac\n" +
-		"export PATH='/new tools:.:bin::/usr/bin:/bin'\n" +
-		"exec /bin/sh -c \"$2\"\n"
-	if err := os.WriteFile(shell, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	got, err := loginViewerPath(t.Context())
-	if err != nil || got != "/new tools:/usr/bin:/bin" {
-		t.Fatalf("login PATH: %q, %v", got, err)
-	}
-	t.Setenv("SHELL", "./shell")
-	if _, err := loginViewerPath(t.Context()); err == nil {
-		t.Fatal("accepted a checkout-relative shell")
-	}
-}
-
 func TestViewerPathOverridesPanePrefix(t *testing.T) {
 	root, tools := t.TempDir(), t.TempDir()
 	git(t, root, "init", "-q")

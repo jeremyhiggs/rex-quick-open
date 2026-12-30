@@ -44,16 +44,6 @@ func run(args []string) error {
 	switch args[0] {
 	case "plugin-info":
 		return pluginInfo()
-	case "viewer-path":
-		path, err := loginViewerPath(ctx)
-		if err != nil {
-			return err
-		}
-		if len(args) == 2 && args[1] == "--json" {
-			return jsonOut(pathInfo(path))
-		}
-		fmt.Print(path)
-		return nil
 	case "codex-context":
 		switch len(args) {
 		case 2:

@@ -21,7 +21,7 @@ and [Semantic Versioning](https://semver.org/) for versions.
 
 ### Fixed
 
-- Find and launch viewers with the checkout host's login shell PATH. Reload the Rex config to pick up changes.
+- Use the same PATH to find and launch viewers without starting a login shell.
 - Recover the worktree for explicit and interactive Codex resumes on Linux when Rex cannot read the process's working directory. Use the shell's directory for other programs in that case.
 - Skip the Quick Open config block on Rex builds without the Lua plugin API.
 

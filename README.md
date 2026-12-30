@@ -114,10 +114,9 @@ Rex must find `rex-quick-open` on the **server's PATH** or at the absolute path
 in `opts.helper`. Quick Open checks that the executable and Lua versions match
 before it registers any actions.
 
-Quick Open looks for the `rex` CLI on the server's PATH first. If that fails,
-it checks the login shell PATH on first use. If neither PATH includes
-`rex`, actions that need the CLI report an error. Add its directory to your
-login shell PATH and run `rex config reload`.
+Quick Open looks for the `rex` CLI on the Rex server's PATH. If it is missing,
+actions that need the CLI report an error. Add its directory to the server's
+PATH and restart the server. Quick Open never starts a login shell to find tools.
 
 #### Upgrade with Amber
 
@@ -303,10 +302,9 @@ location metadata and grants no file permissions.
 
 - **Not a Git worktree:** Change to a Git worktree and try again.
 - **Viewer unavailable:** Install the viewer on the checkout host. For an
-  installed viewer, check its version and your interactive login shell's PATH.
-  Quick Open caches that PATH for viewer lookup and launch. Run `rex config reload` on the checkout host after PATH
-  changes. If the shell fails or times out, Quick Open uses the PATH saved at
-  registration until the next reload.
+  installed viewer, check its version and PATH. Standalone installs use the PATH
+  saved by `rex-quick-open register`. Run it again after PATH changes. With Amber,
+  add the viewer directory to the Rex server's PATH and restart the server.
 - **Missing or stale file:** Press Ctrl+R in the picker.
 - **Missing picker block:** Run `rex-quick-open register` on the checkout host.
   For an alternate configuration or a stopped server, use `register --config PATH`.

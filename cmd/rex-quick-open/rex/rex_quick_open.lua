@@ -48,7 +48,7 @@ function M.setup(opts, ctx)
 	local config = plugin_info(opts.helper or "rex-quick-open", version)
 	local setup = dofile(ctx.module_dir .. "/rex/quick_open.lua")
 	setup(config)
-	rex.plugin({ name = "quick-open-block", module = "quick_open_block" })
+	rex.plugin({ name = "quick-open-block", module = "rex_quick_open.block" })
 end
 
 return M

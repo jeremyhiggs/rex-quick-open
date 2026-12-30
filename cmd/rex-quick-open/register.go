@@ -23,7 +23,7 @@ import (
 //go:embed rex/quick_open.lua
 var plugin []byte
 
-//go:embed rex/quick_open_block.lua
+//go:embed rex/rex_quick_open/block.lua
 var blockPlugin []byte
 
 const blockPluginName = "quick-open-block"

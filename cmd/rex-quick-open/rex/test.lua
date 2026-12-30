@@ -39,7 +39,7 @@ do
 			registered[action.name] = action.run
 		end,
 		plugin = function(spec)
-			assert(spec.name == "quick-open-block" and spec.module == "quick_open_block")
+			assert(spec.name == "quick-open-block" and spec.module == "rex_quick_open.block")
 			block = true
 		end,
 	}
@@ -991,7 +991,7 @@ rex = {
 		return { result = { path = args.path, block_id = "preview" } }
 	end,
 }
-dofile("cmd/rex-quick-open/rex/quick_open_block.lua")
+dofile("cmd/rex-quick-open/rex/rex_quick_open/block.lua")
 local block_type = assert(block_types[picker_flavor])
 local last_delay
 local picker = {

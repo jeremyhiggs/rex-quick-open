@@ -110,10 +110,14 @@ does not download GitHub release assets. You need one extra file, the
    amber doctor
    ```
 
-Rex must find the executable on the **server's PATH** or at the absolute path
-in `opts.helper`. The helper looks for the `rex` CLI on that PATH first, then
-tries the host's login shell. Quick Open checks that the executable and Lua
-versions match before it registers any actions.
+Rex must find `rex-quick-open` on the **server's PATH** or at the absolute path
+in `opts.helper`. Quick Open checks that the executable and Lua versions match
+before it registers any actions.
+
+Quick Open looks for the `rex` CLI on the server's PATH first. If that fails,
+it checks the login shell PATH on first use. If neither PATH includes
+`rex`, actions that need the CLI report an error. Add its directory to your
+login shell PATH and run `rex config reload`.
 
 #### Upgrade with Amber
 
@@ -300,8 +304,7 @@ location metadata and grants no file permissions.
 - **Not a Git worktree:** Change to a Git worktree and try again.
 - **Viewer unavailable:** Install the viewer on the checkout host. For an
   installed viewer, check its version and your interactive login shell's PATH.
-  Quick Open reads that PATH on the first viewer request and uses it for both
-  lookup and launch. Run `rex config reload` on the checkout host after PATH
+  Quick Open caches that PATH for viewer lookup and launch. Run `rex config reload` on the checkout host after PATH
   changes. If the shell fails or times out, Quick Open uses the PATH saved at
   registration until the next reload.
 - **Missing or stale file:** Press Ctrl+R in the picker.

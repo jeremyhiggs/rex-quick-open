@@ -383,7 +383,6 @@ local function key(self, event)
 		if cache.refreshing then
 			return
 		end
-		local revision = cache.revision
 		cache.refreshing = true
 		self:redraw()
 		local mentioned = self.options.mentioned
@@ -401,10 +400,9 @@ local function key(self, event)
 			cache.field, cache.menu, self.state.selection = nil, nil, nil
 			cache.status = result and "Reopen Quick Open to load the current worktree"
 				or one_line(err) .. " · Reopen Quick Open"
-		elseif mentioned then
-			search(self, cache.offset)
-		elseif revision == cache.revision then
-			search(self)
+		else
+			-- A search may have used the old list while we checked the root.
+			search(self, mentioned and cache.offset or nil)
 		end
 		self:redraw()
 	else

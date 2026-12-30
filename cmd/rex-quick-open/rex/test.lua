@@ -1046,12 +1046,17 @@ block_type.key(picker, { key = "ctrl+r" })
 assert(picker.cache.dismissed and #timers == timer_count, "closing during refresh cancels further searches")
 
 reopen()
+local before_refresh = #queries
 on_refresh = function()
 	block_type.key(picker, { key = "q", text = "q" })
+	timers[#timers]()
+	assert(queries[before_refresh + 1] == "hidq")
 end
 timer_count = #timers
 block_type.key(picker, { key = "ctrl+r" })
-assert(picker.cache.field.text == "hidq" and #timers == timer_count + 1, "refresh keeps newer searches")
+assert(#timers == timer_count + 2, "refresh schedules a search against the new inventory")
+timers[#timers]()
+assert(queries[before_refresh + 2] == "hidq", "refresh uses the latest query")
 
 reopen()
 on_refresh = function()

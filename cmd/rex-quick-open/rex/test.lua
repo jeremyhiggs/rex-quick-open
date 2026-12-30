@@ -3,10 +3,11 @@ do
 	local plugin = dofile("cmd/rex-quick-open/rex/rex_quick_open.lua")
 	local ctx = { module_dir = "cmd/rex-quick-open" }
 	local version = assert(io.open(ctx.module_dir .. "/version.txt"))
-	local expected = version:read("*l")
+	local expected = version:read("*l"):match("%S+")
 	version:close()
 	local registered, block, binary = {}, false, ""
-	local info = { version = "old", helper = "/installed/rex-quick-open", platform = "darwin", path = "/bin" }
+	local info =
+		{ version = "old", rex = "/bin/rex", helper = "/installed/rex-quick-open", platform = "darwin", path = "/bin" }
 	rex = {
 		exec = function(argv, opts)
 			assert(opts.timeout == 3)
@@ -14,6 +15,15 @@ do
 			assert(argv[2] == "plugin-info")
 			if binary == "/missing" then
 				return nil, "not found"
+			end
+			if binary == "/timeout" then
+				return { ok = false, timed_out = true }
+			end
+			if binary == "/failed" then
+				return { ok = false, stderr = "cannot find Rex CLI" }
+			end
+			if binary == "/malformed" then
+				return { ok = true, stdout = "bad" }
 			end
 			return { ok = true, stdout = info }
 		end,
@@ -33,12 +43,23 @@ do
 			block = true
 		end,
 	}
-	for _, opts in ipairs({ {}, { helper = "/missing" }, { helper = "./relative" } }) do
-		assert(not pcall(plugin.setup, opts, ctx))
+	local function rejected(opts, message)
+		local ok, err = pcall(plugin.setup, opts, ctx)
+		assert(not ok and tostring(err):find(message, 1, true), tostring(err))
 		assert(not next(registered) and not block)
 	end
+	rejected({}, "found old")
+	rejected({ helper = "/missing" }, "not found")
+	rejected({ helper = "/timeout" }, "timed out")
+	rejected({ helper = "/failed" }, "cannot find Rex CLI")
+	rejected({ helper = "/malformed" }, "Invalid Quick Open helper response")
+	rejected({ helper = "./relative" }, "absolute")
+	rejected({ helper = false }, "absolute")
 	info.version = expected
-	plugin.setup({}, ctx)
+	info.rex = "relative"
+	rejected({}, "Invalid Quick Open helper paths")
+	info.rex = "/bin/rex"
+	plugin.setup(nil, ctx)
 	assert(binary == "rex-quick-open" and registered.quick_open_file and registered.quick_open_mentioned_file)
 	assert(registered.quick_open_backend({}, { operation = "registration" }).helper == info.helper)
 	assert(block)

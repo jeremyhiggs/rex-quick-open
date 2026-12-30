@@ -43,7 +43,7 @@ func run(args []string) error {
 	defer cancel()
 	switch args[0] {
 	case "plugin-info":
-		return pluginInfo()
+		return pluginInfo(ctx)
 	case "viewer-path":
 		path, err := loginViewerPath(ctx)
 		if err != nil {

@@ -356,7 +356,8 @@ return function(config)
 	end
 
 	-- Read PATH on the host at the first viewer request after a reload.
-	local cached_env
+	local cached_env = config.login_path and { PATH = config.path, REX_QUICK_OPEN_VIEWER_PATH = config.login_path }
+		or nil
 	local function viewer_environment(deadline)
 		if cached_env then
 			return cached_env

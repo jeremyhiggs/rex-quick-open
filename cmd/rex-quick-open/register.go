@@ -248,19 +248,36 @@ var moduleRegistration = regexp.MustCompile(
 
 // Amber loads the Lua files from its checkout. Resolve the helper once so
 // a shim cannot pick a different version in the preview pane.
-func pluginInfo() error {
+func pluginInfo(ctx context.Context) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	cli, err := exec.LookPath("rex")
+	exe, err = filepath.EvalSymlinks(exe)
 	if err != nil {
-		return fmt.Errorf("cannot find Rex CLI: %w", err)
+		return err
 	}
-	return jsonOut(map[string]string{
-		"version": strings.TrimSpace(version), "helper": exe, "rex": cli,
-		"platform": runtime.GOOS, "path": absolutePathList(os.Getenv("PATH")),
-	})
+	info := map[string]string{
+		"version": strings.TrimSpace(version), "helper": exe, "platform": runtime.GOOS,
+		"path": absolutePathList(os.Getenv("PATH")),
+	}
+	if cli, err := exec.LookPath("rex"); err == nil && filepath.IsAbs(cli) {
+		info["rex"] = cli
+		return jsonOut(info)
+	}
+	path, err := loginViewerPath(ctx)
+	if err != nil {
+		return fmt.Errorf("cannot find Rex CLI on the server PATH or read the login shell PATH: %w", err)
+	}
+	for _, dir := range filepath.SplitList(path) {
+		if cli, err := exec.LookPath(filepath.Join(dir, "rex")); err == nil {
+			info["rex"] = cli
+			info["path"] = path
+			info["login_path"] = path
+			return jsonOut(info)
+		}
+	}
+	return errors.New("cannot find Rex CLI on the server or login shell PATH")
 }
 
 func register(args []string) error {

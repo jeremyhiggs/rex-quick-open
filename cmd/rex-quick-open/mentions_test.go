@@ -176,3 +176,42 @@ func TestExplicitMentionDestinations(t *testing.T) {
 		}
 	}
 }
+
+func TestMentionLineFragmentsAndLiteralHashes(t *testing.T) {
+	root := t.TempDir()
+	files := []string{"doc", "doc#L4", "other", "only#L4", "doc#L4-L8"}
+	for _, name := range files {
+		put(t, root, name)
+	}
+	path := filepath.ToSlash(root) + "/"
+	if runtime.GOOS == "windows" {
+		path = "/" + path
+	}
+	base := (&url.URL{Scheme: "file", Path: path}).String()
+	for _, tc := range []struct {
+		dest, path string
+		start, end int
+	}{
+		{"doc#L4", "doc", 4, 0},
+		{"doc#L4-L8", "doc", 4, 8},
+		{"doc%23L4", "doc#L4", 0, 0},
+		{"doc%23L4#L5", "doc#L4", 5, 0},
+		{"doc%2523L4", "", 0, 0},
+		{"only#L4", "", 0, 0},
+		{"other%23L4", "", 0, 0},
+	} {
+		for _, input := range []string{"[label](" + tc.dest + ")", "<a href=\"" + html.EscapeString(base+tc.dest) + "\">label</a>"} {
+			got := mentionedFiles(root, root, terminalMentions(input), nil, files)
+			if tc.path == "" && len(got) == 0 {
+				continue
+			}
+			want := fileMention{Path: tc.path, Title: "label", StartLine: tc.start, EndLine: tc.end}
+			if len(got) != 1 || got[0] != want {
+				t.Errorf("%q: got %+v, want %+v", input, got, want)
+			}
+		}
+	}
+	if got := mentionedFiles(root, root, terminalMentions("doc#L4"), nil, files); len(got) != 1 || got[0].Path != "doc#L4" {
+		t.Fatalf("plain filename changed: %+v", got)
+	}
+}

@@ -3,7 +3,7 @@
 We use [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) for these notes
 and [Semantic Versioning](https://semver.org/) for versions.
 
-## [0.3.0] - 2026-12-28
+## [0.3.0] - 2026-12-30
 
 ### Added
 

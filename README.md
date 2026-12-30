@@ -11,7 +11,8 @@ It needs no separate language runtime.
 > 0.2.0 with older Rex servers.
 
 [Watch the Quick Open demo (MP4)](docs/assets/quick-open-demo.mp4).
-The screenshots and videos render block captures from a live Rex session on Linux.
+The iPhone-sized and Linux desktop demos show live Rex blocks captured on Linux.
+The macOS Mentioned File demo uses a native Rex window on a Mac.
 
 ## Installation
 
@@ -118,8 +119,8 @@ Links found only in saved replies appear after the pane's results.
 
 Run `rex do quick_open_mentioned_file` to invoke the same action from the CLI.
 
-The demo follows 48 labeled paths with Down Arrow. It opens the viewer menu
-for `src/server.go:6`.
+All three demos use Down Arrow to scroll through 48 labeled paths and open
+the viewer menu for `src/server.go:6`. The Mac recording also shows the preview.
 
 | Layout                         | Screenshot                                                 | Recording                                                       |
 | ------------------------------ | ---------------------------------------------------------- | --------------------------------------------------------------- |

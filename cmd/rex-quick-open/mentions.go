@@ -263,6 +263,9 @@ func resolveMention(candidate mentionCandidate, host string, match func(string) 
 		}
 		value = cleaned
 	}
+	// Read line markers before decoding. An escaped hash belongs to the filename.
+	var fragment []string
+	groups := referenceLine.FindStringSubmatch(value)
 	if strings.Contains(value, "://") {
 		uri, err := url.Parse(value)
 		if err != nil || !strings.EqualFold(uri.Scheme, "file") || uri.User != nil || uri.Port() != "" {
@@ -272,25 +275,39 @@ func resolveMention(candidate mentionCandidate, host string, match func(string) 
 			return fileMention{}
 		}
 		value = uri.Path
+		groups = referenceLine.FindStringSubmatch(uri.EscapedPath())
 		// A Windows file URL includes a slash before the drive letter.
 		if len(value) >= 3 && value[0] == '/' && filepath.VolumeName(value[1:]) != "" {
 			value = value[1:]
 		}
-		if uri.Fragment != "" && referenceLine.MatchString("#"+uri.Fragment) {
-			value += "#" + uri.Fragment
+		if uri.Fragment != "" {
+			suffix := "#" + uri.Fragment
+			if line := referenceLine.FindStringSubmatch(suffix); line != nil && line[0] == suffix {
+				fragment = line
+			}
 		}
-	} else if candidate.explicit && !filepath.IsAbs(value) {
+	} else if candidate.explicit {
+		if groups != nil && groups[1] != "" {
+			fragment = groups
+			value = strings.TrimSuffix(value, groups[0])
+		}
 		if decoded, err := url.PathUnescape(value); err == nil {
 			value = decoded
 		}
 	}
+	if fragment != nil {
+		return mentionAtLine(value, fragment, match)
+	}
 	if path, linked := match(value); path != "" {
 		return fileMention{Path: path, Linked: linked}
 	}
-	groups := referenceLine.FindStringSubmatch(value)
 	if groups == nil {
 		return fileMention{}
 	}
+	return mentionAtLine(strings.TrimSuffix(value, groups[0]), groups, match)
+}
+
+func mentionAtLine(value string, groups []string, match func(string) (string, bool)) fileMention {
 	first, last := groups[1], groups[2]
 	if first == "" {
 		first, last = groups[3], groups[4]
@@ -306,7 +323,7 @@ func resolveMention(candidate mentionCandidate, host string, match func(string) 
 			return fileMention{}
 		}
 	}
-	path, linked := match(strings.TrimSuffix(value, groups[0]))
+	path, linked := match(value)
 	return fileMention{Path: path, StartLine: start, EndLine: end, Linked: linked}
 }
 

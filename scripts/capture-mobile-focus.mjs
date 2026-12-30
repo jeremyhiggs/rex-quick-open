@@ -62,6 +62,15 @@ let testSession;
 
 const fixture = `
 local platform = "ios"
+local selected
+rex.action({
+  name = "quick_open_capture_selection",
+  title = "Read the last tab selection",
+  args = {},
+  run = function()
+    return selected or {}
+  end,
+})
 rex.action({
   name = "quick_open_capture_platform",
   title = "Set the capture platform",
@@ -82,6 +91,7 @@ rex.client.perform = function(args)
   for _, window in ipairs(state.windows) do
     if window.window_id == state.active_window_id then
       assert(window.focused_block_id == args.block_id)
+      selected = { block = args.block_id, window = args.args.window_id }
       return { performed_by = args.client_id }
     end
   end
@@ -325,8 +335,13 @@ async function capture(work, rx) {
   await shown(regular, "README.md");
   assert.ok(!(await screen(regular)).includes("dist/capture.txt"));
   await frame(regular, "regular-picker", "Quick Open File");
+  await call("server.config_reload", {});
   await key(regular, "esc");
   await restored();
+  await waitFor(async () => {
+    const { result } = await action("quick_open_capture_selection");
+    return result.block === origin && result.window === originWindow.window_id;
+  }, "the iOS tab selection after a config reload");
 
   const linked = await open("quick_open_mentioned_file");
   await shown(linked, "Capture log · dist/capture.txt");

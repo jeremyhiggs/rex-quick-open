@@ -547,6 +547,7 @@ return function(config)
 				mac_actions = args.mac_actions,
 				remote_copy = args.remote_copy and has_flavor(host, file_browser) or nil,
 				mobile = args.mobile,
+				mobile_client_id = args.mobile_client_id,
 			},
 		}
 		local placement = { session_id = session, focus = true, layout = { block = block } }
@@ -583,14 +584,22 @@ return function(config)
 		local session, origin, preview = args.session_id, args.block_id, args.preview_id
 		local key = session .. ":" .. origin
 		local picker_id, owner = args.picker_id, pickers[key]
-		if picker_id and (not owner or owner.id ~= picker_id) then
+		if picker_id and owner and owner.id ~= picker_id then
 			return {}
+		end
+		if picker_id and not owner then
+			-- A config reload clears the table while the picker stays open.
+			local info = rex.session.describe_block({ session_id = session, block_id = picker_id })
+			local block = info and info.block
+			if not block or block.flavor ~= picker or block.placement ~= "detached" then
+				return {}
+			end
 		end
 		if (preview and previews[key] ~= preview) or not (preview or picker_id) then
 			return {}
 		end
 		local target = preview or origin
-		local client_id = picker_id and owner.mobile_client
+		local client_id = picker_id and ((owner and owner.mobile_client) or args.mobile_client_id)
 		local client = client_id and rex.client.inspect({ client_id = client_id })
 		local mobile = client and client.client and client.client.info and client.client.info.platform == "ios"
 		local zoom = preview and args.mobile and graphics_viewer(args.viewer)

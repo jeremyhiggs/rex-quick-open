@@ -6,6 +6,7 @@ local files = "other.md\0src/main.go\0"
 local next_id = 0
 local options
 local closed = {}
+local picker_flavor = "com.github.jeremyhiggs.quick-open.picker"
 local picker_origins = {}
 local children = {}
 local no_worktree = false
@@ -254,7 +255,7 @@ rex = {
 				if not closed[id] then
 					blocks[#blocks + 1] = {
 						block_id = id,
-						flavor = "com.github.jeremyhiggs.quick-open.picker",
+						flavor = picker_flavor,
 						host_id = "host",
 					}
 				end
@@ -288,6 +289,9 @@ rex = {
 			assert(args.block_id ~= "wrong")
 			if closed[args.block_id] then
 				return nil, "block not found"
+			end
+			if picker_origins[args.block_id] then
+				return { block = { flavor = picker_flavor, placement = "detached", host_id = "host" } }
 			end
 			return { block = { host_id = "host", window_id = "window" } }
 		end,
@@ -545,7 +549,6 @@ platform = "ios"
 assert(not pcall(actions.quick_open_file, ctx, { path = special, action = "copy-path" }))
 assert(#launched == before_actions, "File actions must not create a preview")
 
-local picker_flavor = "com.github.jeremyhiggs.quick-open.picker"
 local viewer_flavor = "com.superlogical.viewer.file"
 ctx.origin = "cli"
 local missing, missing_error = pcall(actions.quick_open_file, ctx, {})
@@ -655,18 +658,38 @@ assert(#performed == attempts + 3 and performed[#performed] == "session.select")
 assert(server_focus == "origin" and selected_tab == "origin", "dismissal focuses and selects the originating pane")
 closed[mobile_preview.block_id] = true
 
+local reload_picker = actions.quick_open_file(ctx, {})
+assert(options.mobile_client_id == "client")
+assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
+local dismiss_reload = {
+	operation = "picker_focus",
+	session_id = "session",
+	block_id = "origin",
+	picker_id = reload_picker.block_id,
+	mobile_client_id = options.mobile_client_id,
+}
+actions.quick_open_backend({}, dismiss_reload)
+assert(server_focus == "origin" and selected_tab == "origin", "restore the iOS tab after a config reload")
+server_focus = "sibling"
+dismiss_reload.picker_id = mobile_picker.block_id
+actions.quick_open_backend({}, dismiss_reload)
+assert(server_focus == "sibling", "a closed picker cannot steal focus after reload")
+attempts = #performed
 platform = "macos"
 local desktop_picker = actions.quick_open_file(ctx, {})
 launch_request.picker_id, launch_request.mobile = desktop_picker.block_id, nil
 server_focus = "sibling"
 actions.quick_open_backend({}, launch_request)
-assert(server_focus == "origin" and #performed == attempts + 3, "desktop dismissal restores the original pane")
+assert(server_focus == "origin" and #performed == attempts, "desktop dismissal restores the original pane")
 
 local request = { operation = "picker_prepare", session_id = "session", block_id = "origin" }
 local prepared = actions.quick_open_backend({}, request)
 assert(prepared.root == root and prepared.host == "host")
 local sibling = actions.quick_open_file({ session_id = "session", block_id = "sibling" }, {})
 assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
+server_focus = "sibling"
+actions.quick_open_backend({}, launch_request)
+assert(server_focus == "origin", "a desktop picker can restore focus after reload")
 local replacement = actions.quick_open_file({ session_id = "session", block_id = "origin" }, {})
 assert(
 	closed[desktop_picker.block_id] and not closed[replacement.block_id],

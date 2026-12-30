@@ -205,20 +205,24 @@ func markdownEnds(text string) destinationEnds {
 	}
 	ends := make(destinationEnds)
 	var closes []int
-	angle := -1
+	angleClose := -1
 	for i := len(text) - 1; i >= 0; i-- {
 		switch text[i] {
 		case '\r', '\n', '\x00':
-			closes, angle = closes[:0], -1
+			closes, angleClose = closes[:0], -1
 		case '>':
-			angle = i
+			angleClose = -1
+			tail := strings.TrimLeft(text[i+1:], " \t")
+			if strings.HasPrefix(tail, ")") {
+				angleClose = len(text) - len(tail)
+			}
 		case ')':
 			closes = append(closes, i)
 		case '(':
 			if i > 0 && text[i-1] == ']' {
-				if strings.HasPrefix(text[i+1:], "<") {
-					if angle >= 0 && strings.HasPrefix(text[angle:], ">)") {
-						ends[i+1] = angle + 1
+				if strings.HasPrefix(strings.TrimLeft(text[i+1:], " \t"), "<") {
+					if angleClose >= 0 {
+						ends[i+1] = angleClose
 					}
 				} else if len(closes) > 0 {
 					ends[i+1] = closes[len(closes)-1]
@@ -237,8 +241,8 @@ func (ends destinationEnds) mention(text string, start int, title string) (menti
 	if end <= start {
 		return mentionCandidate{}, 0
 	}
-	value := text[start:end]
-	if value[0] == '<' {
+	value := strings.Trim(text[start:end], " \t")
+	if strings.HasPrefix(value, "<") && strings.HasSuffix(value, ">") {
 		value = value[1 : len(value)-1]
 	}
 	if value == "" {

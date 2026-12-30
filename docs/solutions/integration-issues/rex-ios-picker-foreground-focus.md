@@ -40,10 +40,14 @@ switch only became observable in a device test.
    session and window IDs in `args`. Use a short timeout and queue selection
    as a fallback if the client refuses or cannot respond.
 
-Quick Open uses this sequence for both palette actions. On close, it selects
-the pane you started from or the preview. For a remote picker, send the client
-action from the server that runs the palette action. That server has the iOS
-client connection.
+On iOS, Rex runs palette actions on the server that owns the session. This
+also applies when the session runs on a remote host. Both Quick Open actions
+save the iOS client ID with the picker so it survives a config reload.
+
+On close, Quick Open focuses the original pane or the preview and asks the
+iOS client to select its tab. The picker plugin makes this call. A queued
+action would go back to the plugin. If the phone declines the request, Rex
+still sets server focus. You may need to select the tab on your phone.
 
 ## Regression checks
 

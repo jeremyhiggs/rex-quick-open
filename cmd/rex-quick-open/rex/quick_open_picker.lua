@@ -190,6 +190,7 @@ local function dismiss(self, preview)
 				preview_id = preview and preview.block_id,
 				viewer = preview and preview.viewer,
 				mobile = self.options.mobile,
+				mobile_client_id = self.options.mobile_client_id,
 			})
 		end
 	else
@@ -426,6 +427,7 @@ rex.block_type({
 		mac_actions = "boolean?",
 		remote_copy = "boolean?",
 		mobile = "boolean?",
+		mobile_client_id = "string?",
 		viewer = "string?",
 		start_line = "integer?",
 		end_line = "integer?",

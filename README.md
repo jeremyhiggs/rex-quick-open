@@ -17,6 +17,8 @@ The macOS Mentioned File demo uses a native Rex window on a Mac.
 ## Installation
 
 Install Git and the viewers you want on the checkout host.
+Choose one way to load Quick Open. If you use [Amber](#install-with-amber),
+skip the `register` commands below.
 
 ### Install with mise
 
@@ -58,12 +60,60 @@ archive=rex-quick-open_0.3.0_darwin_arm64.tar.gz
 awk -v file="$archive" '$2 == file' SHA256SUMS | shasum -a 256 --check --strict - &&
   tar -xzf "$archive" rex-quick-open &&
   mkdir -p ~/.local/bin &&
-  install -m 755 rex-quick-open ~/.local/bin/rex-quick-open &&
-  ~/.local/bin/rex-quick-open register
+  install -m 755 rex-quick-open ~/.local/bin/rex-quick-open
+```
+
+If you use Amber, skip this step. Otherwise, run this command once the file is in place.
+
+```sh
+~/.local/bin/rex-quick-open register
 ```
 
 Mac builds are not signed with a Developer ID or notarized. Gatekeeper can
 ask you to let them run.
+
+### Install with Amber
+
+[Amber](https://github.com/rawnly/amber) can load Quick Open v0.3.0 and later
+without a build step. Amber 0.2.5 checks out the Lua actions and picker but
+does not download GitHub release assets. You need one extra file, the
+`rex-quick-open` executable.
+
+1. Install the executable from the [matching GitHub release](https://github.com/jeremyhiggs/rex-quick-open/releases)
+   on each Rex host. Use [the verified archive](#install-without-mise) or run this with mise.
+
+   ```sh
+   mise use -g github:jeremyhiggs/rex-quick-open@0.3.0
+   ```
+
+   Skip `rex-quick-open register`. If you used it before, remove only the section
+   from `-- rex-quick-open:start` through `-- rex-quick-open:end` in `init.lua`.
+
+2. Add this entry to the `plugins` list in your existing `amber.setup` call.
+
+   ```lua
+   {
+       "jeremyhiggs/rex-quick-open",
+       version = "v0.3.0",
+       subdir = "cmd/rex-quick-open",
+       main = "rex_quick_open",
+       -- Use this if Rex cannot find the executable on its PATH.
+       -- opts = { helper = os.getenv("HOME") .. "/.local/bin/rex-quick-open" },
+   },
+   ```
+
+3. Reload Rex, install the plugin, then check its status.
+
+   ```sh
+   rex config reload
+   amber install jeremyhiggs/rex-quick-open@cmd/rex-quick-open
+   amber doctor
+   ```
+
+Rex must find the executable on the **server's PATH** or at the absolute path
+in `opts.helper`. Quick Open checks that the executable and Lua versions match
+before it registers any actions. To upgrade, update both versions, reload Rex,
+then run `amber update jeremyhiggs/rex-quick-open@cmd/rex-quick-open`.
 
 ### Install on a remote Rex host
 

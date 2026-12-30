@@ -7,6 +7,7 @@ and [Semantic Versioning](https://semver.org/) for versions.
 
 ### Added
 
+- Load Quick Open through Amber with a matching release executable on the Rex server. No local build needed.
 - **Quick Open Mentioned File** finds paths and titled links in any Rex terminal pane, newest first. It also reads links from saved Codex replies and can open linked files that Git ignores, such as screenshots.
 - Open videos with `timg`. Video and `icat` image previews fill the pane on iPhone and iPad. They refit when the pane changes size on Linux and macOS hosts.
 

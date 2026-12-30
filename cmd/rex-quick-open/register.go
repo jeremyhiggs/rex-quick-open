@@ -246,6 +246,23 @@ var moduleRegistration = regexp.MustCompile(
 		`\trex\.plugin\(\{ name = "quick-open-(?:block|picker)", module = "rex_quick_open_(?:block|picker)_` + moduleSuffix + `" \}\)\n` +
 		`end\n-- rex-quick-open:end\n?$`)
 
+// Amber loads the Lua files from its checkout. Resolve the helper once so
+// a shim cannot pick a different version in the preview pane.
+func pluginInfo() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cli, err := exec.LookPath("rex")
+	if err != nil {
+		return fmt.Errorf("cannot find Rex CLI: %w", err)
+	}
+	return jsonOut(map[string]string{
+		"version": strings.TrimSpace(version), "helper": exe, "rex": cli,
+		"platform": runtime.GOOS, "path": absolutePathList(os.Getenv("PATH")),
+	})
+}
+
 func register(args []string) error {
 	f := flag.NewFlagSet("register", flag.ContinueOnError)
 	config := f.String("config", "", "Rex init.lua path")

@@ -42,6 +42,8 @@ func run(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	switch args[0] {
+	case "plugin-info":
+		return pluginInfo()
 	case "viewer-path":
 		path, err := loginViewerPath(ctx)
 		if err != nil {

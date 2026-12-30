@@ -52,7 +52,14 @@ Check that Rex lists `quick_open_file` and `quick_open_backend`.
 Run `rex --autostart=false -S HOST block types` to check for
 `com.github.jeremyhiggs.quick-open.picker`. Reuse an installed binary
 that meets the request. If not, ask before you install, register, or
-upgrade on that host. If you only need to register it, run `register` on the
+upgrade on that host.
+
+If Amber manages Quick Open, skip all `register` commands. Install the matching
+GitHub release executable on the Rex server's PATH or set `opts.helper` to its
+absolute path. Keep the Amber version pin in sync with the executable.
+Reload Rex and run `amber doctor` on that host.
+
+For standalone installs, if you only need to register it, run `register` on the
 installed binary. Verify the release tag the user wants (for example,
 `gh release view v0.3.0 --repo jeremyhiggs/rex-quick-open`).
 Ask before you use a build that has no release yet.

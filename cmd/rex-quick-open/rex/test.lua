@@ -1,4 +1,50 @@
 -- Test Quick Open with a fake Rex API.
+do
+	local plugin = dofile("cmd/rex-quick-open/rex/rex_quick_open.lua")
+	local ctx = { module_dir = "cmd/rex-quick-open" }
+	local version = assert(io.open(ctx.module_dir .. "/version.txt"))
+	local expected = version:read("*l")
+	version:close()
+	local registered, block, binary = {}, false, ""
+	local info = { version = "old", helper = "/installed/rex-quick-open", platform = "darwin", path = "/bin" }
+	rex = {
+		exec = function(argv, opts)
+			assert(opts.timeout == 3)
+			binary = argv[1]
+			assert(argv[2] == "plugin-info")
+			if binary == "/missing" then
+				return nil, "not found"
+			end
+			return { ok = true, stdout = info }
+		end,
+		json = {
+			decode = function(value)
+				return value
+			end,
+		},
+		bind = function(key, fn)
+			assert(key and fn)
+		end,
+		action = function(action)
+			registered[action.name] = action.run
+		end,
+		plugin = function(spec)
+			assert(spec.name == "quick-open-block" and spec.module == "quick_open_block")
+			block = true
+		end,
+	}
+	for _, opts in ipairs({ {}, { helper = "/missing" }, { helper = "./relative" } }) do
+		assert(not pcall(plugin.setup, opts, ctx))
+		assert(not next(registered) and not block)
+	end
+	info.version = expected
+	plugin.setup({}, ctx)
+	assert(binary == "rex-quick-open" and registered.quick_open_file and registered.quick_open_mentioned_file)
+	assert(registered.quick_open_backend({}, { operation = "registration" }).helper == info.helper)
+	assert(block)
+	plugin.setup({ helper = "/custom/bin/rex-quick-open" }, ctx)
+	assert(binary == "/custom/bin/rex-quick-open")
+end
 local actions, launched, bindings = {}, {}, {}
 local root = "/worktree"
 local shell_home = "/shell-home"

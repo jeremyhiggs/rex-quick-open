@@ -53,12 +53,12 @@ return function(config)
 		return result.stdout
 	end
 
-	local function command(argv, stdin, deadline)
-		return checked(command_result(argv, stdin, deadline))
+	local function command(argv, stdin, deadline, environment)
+		return checked(command_result(argv, stdin, deadline, environment))
 	end
 
-	local function decode(argv, stdin, deadline)
-		return checked(rex.json.decode(command(argv, stdin, deadline)))
+	local function decode(argv, stdin, deadline, environment)
+		return checked(rex.json.decode(command(argv, stdin, deadline, environment)))
 	end
 
 	local function scan(root, kind, deadline)
@@ -356,27 +356,32 @@ return function(config)
 	end
 
 	-- Read PATH on the host at the first viewer request after a reload.
-	local viewer_env
-	local function viewer_menu(root, path, viewer, deadline, linked)
-		if not viewer_env then
-			local timeout = deadline and math.min(3, deadline - os.time()) or 3
-			if timeout <= 0 then
-				error(timed_out, 0)
-			end
-			local result = rex.exec({ helper, "viewer-path" }, { timeout = timeout, text = false })
-			if result and result.ok and not result.timed_out and result.stdout ~= "" then
-				viewer_env = { PATH = config.path, REX_QUICK_OPEN_VIEWER_PATH = result.stdout }
-			else
-				viewer_env = { PATH = config.path, REX_QUICK_OPEN_VIEWER_PATH = config.path }
-			end
+	local cached_env
+	local function viewer_environment(deadline)
+		if cached_env then
+			return cached_env
 		end
+		local environment = { PATH = config.path, REX_QUICK_OPEN_VIEWER_PATH = config.path }
+		-- A short remote deadline must not lock in the fallback for later requests.
+		if deadline and deadline - os.time() < 3 then
+			return environment
+		end
+		local result = rex.exec({ helper, "viewer-path" }, { timeout = 3, text = false })
+		if result and result.ok and not result.timed_out and result.stdout ~= "" then
+			environment.REX_QUICK_OPEN_VIEWER_PATH = result.stdout
+		end
+		cached_env = environment
+		return environment
+	end
+
+	local function viewer_menu(root, path, viewer, deadline, linked)
+		local environment = viewer_environment(deadline)
 		local argv = { file_helper("viewer-menu", linked), root, path, viewer }
-		local output = checked(command_result(argv, nil, deadline, viewer_env))
-		return checked(rex.json.decode(output))
+		return decode(argv, nil, deadline, environment), environment
 	end
 
 	local function terminal_preview(root, path, viewer, deadline, linked)
-		local menu = viewer_menu(root, path, viewer, deadline, linked)
+		local menu, viewer_env = viewer_menu(root, path, viewer, deadline, linked)
 		if menu.preview_error then
 			error(menu.preview_error, 0)
 		end

@@ -423,6 +423,31 @@ backend({}, origin)
 assert(#children == child_count + 1, "expired marker must allow another refresh")
 rawset(os, "time", real_time)
 
+-- A tight remote deadline must not set the cache for the next viewer menu.
+do
+	assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", path = "/registered" })
+	local request = {
+		operation = "picker_viewers",
+		session_id = "session",
+		block_id = "origin",
+		root = root,
+		path = "other.md",
+		cross_host = true,
+	}
+	local probes = path_checks
+	local clock = 0
+	rawset(os, "time", function()
+		local start = clock
+		clock = 4
+		return start
+	end)
+	actions.quick_open_backend({}, request)
+	rawset(os, "time", real_time)
+	assert(menu_env.REX_QUICK_OPEN_VIEWER_PATH == "/registered" and path_checks == probes)
+	actions.quick_open_backend({}, request)
+	assert(menu_env.REX_QUICK_OPEN_VIEWER_PATH == login_path and path_checks == probes + 1)
+end
+
 -- A slow remote cold scan yields a partial snapshot and detached refresh.
 login_path = ""
 assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", path = "/registered" })

@@ -21,6 +21,7 @@ func TestLoginViewerPath(t *testing.T) {
 	script := "#!/bin/sh\n" +
 		"test \"$1\" = -lic && test \"$PWD\" -ef \"$HOME\" || exit 1\n" +
 		"printf 'startup message'\n" +
+		"case \":$PATH:\" in *:/stale:*) exit 1;; esac\n" +
 		"export PATH='/new tools:.:bin::/usr/bin:/bin'\n" +
 		"exec /bin/sh -c \"$2\"\n"
 	if err := os.WriteFile(shell, []byte(script), 0700); err != nil {
@@ -43,7 +44,7 @@ func TestViewerPathOverridesPanePrefix(t *testing.T) {
 	output := filepath.Join(root, "seen")
 	t.Setenv("SEEN", output)
 	t.Setenv("PATH", root+":"+os.Getenv("PATH"))
-	t.Setenv("REX_QUICK_OPEN_VIEWER_PATH", tools)
+	t.Setenv("REX_QUICK_OPEN_VIEWER_PATH", ".:bin::"+tools+":")
 	if err := os.WriteFile(filepath.Join(root, "bat"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
 		t.Fatal(err)
 	}

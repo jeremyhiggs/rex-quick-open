@@ -327,7 +327,7 @@ func register(args []string) error {
 		defer os.Remove(blockFile)
 	}
 	source := fmt.Sprintf("local setup = (function()\n%s\nend)()\nsetup({helper = %s, rex = %s, path = %s, config_file = %s, platform = %s})\n",
-		plugin, luaString(exe), luaString(rexPath), luaString(bin+string(os.PathListSeparator)+os.Getenv("PATH")), luaString(path), luaString(runtime.GOOS))
+		plugin, luaString(exe), luaString(rexPath), luaString(absolutePathList(bin+string(os.PathListSeparator)+os.Getenv("PATH"))), luaString(path), luaString(runtime.GOOS))
 	actionFile, actionsChanged, err := stageModule(configDir, actions, source)
 	if err != nil {
 		return err

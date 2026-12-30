@@ -83,7 +83,9 @@ run = "bash scripts/test-release.sh"
 [tasks.test]
 run = [
   "go test -race ./...",
-  "lua cmd/rex-quick-open/rex/test.lua",
+  "lua cmd/rex-quick-open/tests/amber.lua",
+  "lua cmd/rex-quick-open/tests/actions.lua",
+  "lua cmd/rex-quick-open/tests/block.lua",
   "mise run test:release",
   "bash scripts/test-lint-workflows.sh",
 ]
@@ -92,7 +94,7 @@ run = [
 run = [
   "gofmt -w .",
   "go mod edit -fmt",
-  "stylua cmd/rex-quick-open/rex",
+  "stylua cmd/rex-quick-open/rex cmd/rex-quick-open/tests",
   "shfmt -i 2 -ci -w scripts/*.sh",
   "taplo format mise.toml",
   "dprint fmt .vale.ini",
@@ -106,7 +108,7 @@ run = [
   "go mod tidy -diff",
   "go vet ./...",
   "golangci-lint run --enable staticcheck,unused",
-  "stylua --check cmd/rex-quick-open/rex",
+  "stylua --check cmd/rex-quick-open/rex cmd/rex-quick-open/tests",
   "shfmt -i 2 -ci -d scripts/*.sh",
   "shellcheck scripts/*.sh",
   "taplo format --check mise.toml",
@@ -122,7 +124,7 @@ run = [
   "node --check scripts/mentioned-demo.mjs",
   "node --check skills/rex-block-capture/scripts/record-rex-viewport.mjs",
   "markdownlint-cli2",
-  'lua-language-server --configpath "$(pwd)/.luarc.json" --check cmd/rex-quick-open/rex --checklevel Warning',
+  'lua-language-server --configpath "$(pwd)/.luarc.json" --check cmd/rex-quick-open --checklevel Warning',
   "mise run lint:smells",
 ]
 

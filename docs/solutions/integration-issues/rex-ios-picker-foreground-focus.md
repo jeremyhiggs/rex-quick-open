@@ -60,6 +60,6 @@ still sets server focus. You may need to select the tab on your phone.
 - On a device, launch the picker while the terminal is visible. Confirm that
   the picker comes forward and that dismissal returns to the same pane.
 
-See the [Lua action tests](../../../cmd/rex-quick-open/rex/test.lua), the
+See the [Lua action tests](../../../cmd/rex-quick-open/tests/actions.lua), the
 [mobile focus suite](../../../scripts/capture-mobile-focus.mjs), and the
 [Rex Lua client API](https://www.superlogical.com/rex/docs/reference/lua).

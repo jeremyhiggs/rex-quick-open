@@ -7,6 +7,11 @@ set -euo pipefail
   exit 1
 }
 
+[[ "$RELEASE_TAG" == "v$(cat "$(dirname "$0")/../cmd/rex-quick-open/version.txt")" ]] || {
+  echo '::error::Release tag does not match the package version' >&2
+  exit 1
+}
+
 prepare() {
   : "${GITHUB_OUTPUT:?}" "${GITHUB_EVENT_NAME:?}" "${GITHUB_REF:?}"
   [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]] || {

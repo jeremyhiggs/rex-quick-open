@@ -111,13 +111,15 @@ case "$*" in
 esac
 EOF
 chmod +x bin/gh
-export PATH="$tmp/bin:$PATH" FIXTURE_REMOTE="$tmp/remote.git" GITHUB_REPOSITORY=fixture/repo GITHUB_SHA="$versioned" RELEASE_TAG=v0.1.0 GITHUB_OUTPUT="$tmp/output"
+export PATH="$tmp/bin:$PATH" FIXTURE_REMOTE="$tmp/remote.git" GITHUB_REPOSITORY=fixture/repo GITHUB_SHA="$versioned" RELEASE_TAG="v$version" GITHUB_OUTPUT="$tmp/output"
 
 run_prepare() {
   : >output
   SCENARIO="$1" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main bash "$root/scripts/release-state.sh" prepare
 }
 
+expect_failure env SCENARIO=new GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main RELEASE_TAG=v99.88.77 bash "$root/scripts/release-state.sh" prepare
+expect_failure git --git-dir="$FIXTURE_REMOTE" rev-parse --verify refs/tags/v99.88.77
 for scenario in new draft; do
   run_prepare "$scenario"
   test "$(cat output)" = publish=true
@@ -133,7 +135,7 @@ expect_failure env SCENARIO=draft bash "$root/scripts/release-state.sh" verify
 expect_failure env SCENARIO=immutable GITHUB_SHA="$empty" bash "$root/scripts/release-state.sh" verify
 : >output
 expect_failure env SCENARIO=new GITHUB_SHA="$empty" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main bash "$root/scripts/release-state.sh" prepare
-test "$(git --git-dir="$FIXTURE_REMOTE" rev-parse refs/tags/v0.1.0)" = "$versioned"
+test "$(git --git-dir="$FIXTURE_REMOTE" rev-parse "refs/tags/$RELEASE_TAG")" = "$versioned"
 expect_failure env SCENARIO=new GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/heads/main bash "$root/scripts/release-state.sh" prepare
 expect_failure env SCENARIO=new GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/feature bash "$root/scripts/release-state.sh" prepare
 expect_failure env SCENARIO=new GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main RELEASE_TAG=invalid bash "$root/scripts/release-state.sh" prepare

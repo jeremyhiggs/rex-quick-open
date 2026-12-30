@@ -10,7 +10,9 @@ import (
 	"testing"
 )
 
-const pickerConfigReport = `module=$(sed -n 's/.*module = "\([^"]*\)".*/\1/p' "$3")
+const pickerConfigReport = `actions=$(sed -n 's/^[[:space:]]*require("\([^"]*\)").*/\1/p' "$3" | grep '^rex_quick_open_')
+test -s "${3%/*}/$actions.lua" || exit 1
+module=$(sed -n 's/.*module = "\([^"]*\)".*/\1/p' "$3")
 test -s "${3%/*}/$module.lua" || exit 1
 printf '{"plugins":[{"name":"quick-open-block","module":"%s","enabled":true}]}\n' "$module"
 `
@@ -266,6 +268,28 @@ assert(actions > 0 and bindings > 0 and plugins == 1)
 	if err := os.WriteFile(rex, []byte("#!/bin/sh\n"+rexVersionReport+"printf 'editor save\\n' > \"$REX_TEST_CONFIG\"\n"+pickerConfigReport), 0755); err != nil {
 		t.Fatal(err)
 	}
+	for _, file := range []string{actionFile, blockFile} {
+		t.Setenv("REX_TEST_CONFIG", file)
+		if file == actionFile {
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := register(args); err == nil {
+			t.Fatal("missed concurrent module write")
+		}
+		if got, err := os.ReadFile(file); err != nil || string(got) != "editor save\n" {
+			t.Fatal("overwrote concurrent module change")
+		}
+		if file == actionFile {
+			if got, err := os.ReadFile(blockFile); err != nil || string(got) != generatedHeader+"-- working build" {
+				t.Fatal("partially installed modules")
+			}
+		}
+		if err := os.WriteFile(file, []byte(generatedHeader+"-- working build"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Setenv("REX_TEST_CONFIG", config)
 	if err := register(args); err == nil || !strings.Contains(err.Error(), "changed during validation") {
 		t.Fatalf("concurrent edit not detected: %v", err)
@@ -421,7 +445,36 @@ exit 1
 	if updated, err := os.ReadFile(config); err != nil || !bytes.Equal(updated, current) {
 		t.Fatalf("registration did not replace the old block with the guarded block: %v", err)
 	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(upgrade); err != nil {
+		t.Fatal(err)
+	}
+	blockFile := filepath.Join(filepath.Dir(config), "rex_quick_open_block_"+release+".lua")
+	if err := os.WriteFile(blockFile, []byte(generatedHeader+"-- prior build"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"register"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(upgrade); err != nil {
+		t.Fatal("did not wait for a new block process after a same-version update")
+	}
 	t.Setenv("REX_TEST_UPGRADE", "")
+	former := strings.NewReplacer("quick-open-block", "quick-open-picker", "rex_quick_open_block_", "rex_quick_open_picker_").Replace(string(current))
+	if err := os.WriteFile(config, []byte(former), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"register"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(config); err != nil || !bytes.Equal(got, current) {
+		t.Fatal("live registration retained old picker")
+	}
 	t.Setenv("REX_TEST_CONFIG", filepath.Join(root, "other.lua"))
 	if err := run([]string{"register"}); err == nil || !strings.Contains(err.Error(), "did not load this") {
 		t.Fatalf("wrong active config reported as success: %v", err)

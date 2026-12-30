@@ -12,6 +12,8 @@ local children = {}
 local no_worktree = false
 local remote_calls = 0
 local viewer_checks = 0
+local path_checks, login_path = 0, "/login/tools:/bin"
+local menu_env
 local file_actions = {}
 local close_race, slow_scan, refresh_race = false, false, false
 local failed_refresh_race, fail_next_refresh = false, false
@@ -163,7 +165,16 @@ rex = {
 					},
 				})
 			end
+			if operation == "viewer-path" then
+				assert(opts.env == nil and opts.timeout <= 3)
+				path_checks = path_checks + 1
+				if login_path == "" then
+					return { ok = false, timed_out = true }
+				end
+				return response(login_path)
+			end
 			if operation == "viewer-menu" then
+				menu_env = opts.env
 				viewer_checks = viewer_checks + 1
 				if argv[4] == outside_link then
 					return response({ preview_error = "file resolves outside the worktree" })
@@ -333,12 +344,14 @@ end
 assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
 local ctx = { session_id = "session", block_id = "origin", client_id = "client" }
 local first = actions.quick_open_file(ctx, { path = "other.md", viewer = "bat" })
+assert(menu_env.REX_QUICK_OPEN_VIEWER_PATH == login_path and options.env == menu_env)
 assert(first.block_id == "preview1" and first.path == "other.md")
 assert(launched[1].layout.block.label == "Quick Open File — other.md")
 assert(options.shell == "none" and options.command[4] == "other.md")
 assert(options.exit.on_completion == true, "preview must close when the viewer exits")
 assert(launched[1].focus and #performed == 0, "CLI callers use exact server focus")
 local second = actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
+assert(path_checks == 1 and menu_env == options.env and menu_env.REX_QUICK_OPEN_VIEWER_PATH == login_path)
 assert(second.block_id == "preview2" and #launched == 2)
 assert(viewer_checks == 2, "explicit viewer must be validated only at launch")
 assert(launched[2].layout.block.label == "Quick Open File — src/main.go")
@@ -411,7 +424,8 @@ assert(#children == child_count + 1, "expired marker must allow another refresh"
 rawset(os, "time", real_time)
 
 -- A slow remote cold scan yields a partial snapshot and detached refresh.
-assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper" })
+login_path = ""
+assert(dofile("cmd/rex-quick-open/rex/quick_open.lua"))({ helper = "/helper", path = "/registered" })
 slow_scan = true
 origin.cross_host = true
 local initial = actions.quick_open_backend({}, origin)
@@ -427,10 +441,13 @@ platform = "ios"
 client_actions = { { name = "pane.focus.right" } }
 local ios = actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
 assert(launched[#launched].focus and performed[1] == "pane.focus.right")
+assert(menu_env.REX_QUICK_OPEN_VIEWER_PATH == "/registered" and options.env == menu_env)
+login_path = "/new/tools:/bin"
 closed[ios.block_id] = true
 ctx.server = nil
 local local_ios = actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })
 assert(launched[#launched].focus and performed[2] == "pane.focus.right")
+assert(menu_env.REX_QUICK_OPEN_VIEWER_PATH == "/registered" and options.env == menu_env)
 closed[local_ios.block_id] = true
 platform = "macos"
 actions.quick_open_file(ctx, { path = "src/main.go", viewer = "bat" })

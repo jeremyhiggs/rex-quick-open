@@ -34,13 +34,13 @@ return function(config)
 		return prefix .. path
 	end
 
-	local function command_result(argv, stdin, deadline)
+	local function command_result(argv, stdin, deadline, environment)
 		local timeout = deadline and deadline - os.time() or 25
 		if timeout <= 0 then
 			return nil, timed_out
 		end
 		table.insert(argv, 1, helper)
-		local result, err = rex.exec(argv, { stdin = stdin, timeout = timeout, text = false, env = env })
+		local result, err = rex.exec(argv, { stdin = stdin, timeout = timeout, text = false, env = environment or env })
 		if not result then
 			return nil, err or "Quick Open helper failed"
 		end
@@ -355,8 +355,28 @@ return function(config)
 		return "linked-" .. operation
 	end
 
+	-- Read PATH on the host at the first viewer request after a reload.
+	local viewer_env
+	local function viewer_menu(root, path, viewer, deadline, linked)
+		if not viewer_env then
+			local timeout = deadline and math.min(3, deadline - os.time()) or 3
+			if timeout <= 0 then
+				error(timed_out, 0)
+			end
+			local result = rex.exec({ helper, "viewer-path" }, { timeout = timeout, text = false })
+			if result and result.ok and not result.timed_out and result.stdout ~= "" then
+				viewer_env = { PATH = config.path, REX_QUICK_OPEN_VIEWER_PATH = result.stdout }
+			else
+				viewer_env = { PATH = config.path, REX_QUICK_OPEN_VIEWER_PATH = config.path }
+			end
+		end
+		local argv = { file_helper("viewer-menu", linked), root, path, viewer }
+		local output = checked(command_result(argv, nil, deadline, viewer_env))
+		return checked(rex.json.decode(output))
+	end
+
 	local function terminal_preview(root, path, viewer, deadline, linked)
-		local menu = decode({ file_helper("viewer-menu", linked), root, path, viewer }, nil, deadline)
+		local menu = viewer_menu(root, path, viewer, deadline, linked)
 		if menu.preview_error then
 			error(menu.preview_error, 0)
 		end
@@ -369,7 +389,7 @@ return function(config)
 						command = { helper, file_helper("preview", linked), root, path, item.id },
 						cwd = root,
 						shell = "none",
-						env = env,
+						env = viewer_env,
 						exit = { on_completion = true },
 					},
 				}
@@ -795,7 +815,7 @@ rex.stop(0)
 			local host = local_host(args.session_id, args.block_id)
 			local mac_actions = args.mac_actions and config.platform == "darwin"
 			local copy_path = mac_actions or (args.remote_copy and has_flavor(host, file_browser))
-			local menu = decode({ file_helper("viewer-menu", args.linked), root, args.path }, nil, deadline)
+			local menu = viewer_menu(root, args.path, nil, deadline, args.linked)
 			if menu.preview_error and not copy_path then
 				error(menu.preview_error, 0)
 			end

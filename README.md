@@ -228,8 +228,11 @@ location metadata and grants no file permissions.
 
 - **Not a Git worktree:** Change to a Git worktree and try again.
 - **Viewer unavailable:** Install the viewer on the checkout host. For an
-  installed viewer, check its version and PATH. Run `rex-quick-open register`
-  on that host to update the PATH that Quick Open uses.
+  installed viewer, check its version and your interactive login shell's PATH.
+  Quick Open reads that PATH on the first viewer request and uses it for both
+  lookup and launch. Run `rex config reload` on the checkout host after PATH
+  changes. If the shell fails or times out, Quick Open uses the PATH saved at
+  registration until the next reload.
 - **Missing or stale file:** Press Ctrl+R in the picker.
 - **Missing picker block:** Run `rex-quick-open register` on the checkout host.
   For an alternate configuration or a stopped server, use `register --config PATH`.

@@ -114,7 +114,7 @@ func mentionedFiles(root, cwd string, pane, saved []mentionCandidate, files []st
 	seen := make(map[location]int)
 	// Keep the pane's order. Saved links fill in missing titles and paths.
 	for _, candidate := range slices.Backward(slices.Concat(saved, pane)) {
-		ref := resolveMention(candidate.value, host, func(path string) (string, bool) {
+		ref := resolveMention(candidate, host, func(path string) (string, bool) {
 			return match(path, candidate.explicit)
 		})
 		if ref.Path == "" {
@@ -159,34 +159,36 @@ func terminalMentions(capture string) []mentionCandidate {
 	marked.WriteString(capture[last:])
 	text := flatHTML(marked.String())
 	var candidates []mentionCandidate
+	ends := markdownEnds(text)
+	remaining := text
 	for {
-		token := referenceToken.FindStringSubmatchIndex(text)
+		token := referenceToken.FindStringSubmatchIndex(remaining)
 		if token == nil {
 			return candidates
 		}
 		end := token[1]
 		switch {
 		case token[2] >= 0:
-			index, err := strconv.Atoi(text[token[2]:token[3]])
+			index, err := strconv.Atoi(remaining[token[2]:token[3]])
 			if err == nil && index < len(anchors) {
 				candidates = append(candidates, anchors[index])
 			}
 		case token[4] >= 0:
-			if link, consumed := markdownMention(text[end:], text[token[4]:token[5]]); consumed > 0 {
+			if link, consumed := ends.mention(text, len(text)-len(remaining)+end, remaining[token[4]:token[5]]); consumed > 0 {
 				candidates = append(candidates, link)
 				end += consumed
 			}
 		default:
-			value := text[token[0]:token[1]]
+			value := remaining[token[0]:token[1]]
 			for i := 6; i < len(token); i += 2 {
 				if token[i] >= 0 {
-					value = text[token[i]:token[i+1]]
+					value = remaining[token[i]:token[i+1]]
 					break
 				}
 			}
 			candidates = append(candidates, mentionCandidate{value: value})
 		}
-		text = text[end:]
+		remaining = remaining[end:]
 	}
 }
 
@@ -194,48 +196,69 @@ func flatHTML(value string) string {
 	return html.UnescapeString(terminalTag.ReplaceAllString(value, ""))
 }
 
-func markdownMention(destination, title string) (mentionCandidate, int) {
-	value, consumed := markdownDestination(destination)
-	if consumed == 0 || value == "" {
-		return mentionCandidate{}, 0
-	}
-	return mentionCandidate{value: value, title: title, explicit: true}, consumed
-}
+// Match closing delimiters once so malformed links cannot repeatedly scan the same line.
+type destinationEnds map[int]int
 
-func markdownDestination(text string) (string, int) {
-	if strings.HasPrefix(text, "<") {
-		end := strings.IndexAny(text, ">\r\n\x00")
-		if end > 0 && strings.HasPrefix(text[end:], ">)") {
-			return text[1:end], end + 2
-		}
-		return "", 0
+func markdownEnds(text string) destinationEnds {
+	if !strings.Contains(text, "](") {
+		return nil
 	}
-	depth := 0
-	for i := 0; i < len(text); i++ {
+	ends := make(destinationEnds)
+	var closes []int
+	angle := -1
+	for i := len(text) - 1; i >= 0; i-- {
 		switch text[i] {
 		case '\r', '\n', '\x00':
-			return "", 0
-		case '(':
-			depth++
+			closes, angle = closes[:0], -1
+		case '>':
+			angle = i
 		case ')':
-			if depth == 0 {
-				return text[:i], i + 1
+			closes = append(closes, i)
+		case '(':
+			if i > 0 && text[i-1] == ']' {
+				if strings.HasPrefix(text[i+1:], "<") {
+					if angle >= 0 && strings.HasPrefix(text[angle:], ">)") {
+						ends[i+1] = angle + 1
+					}
+				} else if len(closes) > 0 {
+					ends[i+1] = closes[len(closes)-1]
+				}
 			}
-			depth--
+			if len(closes) > 0 {
+				closes = closes[:len(closes)-1]
+			}
 		}
 	}
-	return "", 0
+	return ends
 }
 
-func resolveMention(value, host string, match func(string) (string, bool)) fileMention {
-	value = strings.TrimSpace(value)
-	cleaned := strings.TrimRight(strings.TrimLeft(value, "([{<"), ")]}>;,.!?")
-	if value != cleaned && !strings.Contains(value, "://") {
-		if path, linked := match(value); path != "" {
-			return fileMention{Path: path, Linked: linked}
-		}
+func (ends destinationEnds) mention(text string, start int, title string) (mentionCandidate, int) {
+	end := ends[start]
+	if end <= start {
+		return mentionCandidate{}, 0
 	}
-	value = cleaned
+	value := text[start:end]
+	if value[0] == '<' {
+		value = value[1 : len(value)-1]
+	}
+	if value == "" {
+		return mentionCandidate{}, 0
+	}
+	return mentionCandidate{value: value, title: title, explicit: true}, end - start + 1
+}
+
+func resolveMention(candidate mentionCandidate, host string, match func(string) (string, bool)) fileMention {
+	value := candidate.value
+	if !candidate.explicit {
+		value = strings.TrimSpace(value)
+		cleaned := strings.TrimRight(strings.TrimLeft(value, "([{<"), ")]}>;,.!?")
+		if value != cleaned && !strings.Contains(value, "://") {
+			if path, linked := match(value); path != "" {
+				return fileMention{Path: path, Linked: linked}
+			}
+		}
+		value = cleaned
+	}
 	if strings.Contains(value, "://") {
 		uri, err := url.Parse(value)
 		if err != nil || !strings.EqualFold(uri.Scheme, "file") || uri.User != nil || uri.Port() != "" {
@@ -251,6 +274,10 @@ func resolveMention(value, host string, match func(string) (string, bool)) fileM
 		}
 		if uri.Fragment != "" && referenceLine.MatchString("#"+uri.Fragment) {
 			value += "#" + uri.Fragment
+		}
+	} else if candidate.explicit && !filepath.IsAbs(value) {
+		if decoded, err := url.PathUnescape(value); err == nil {
+			value = decoded
 		}
 	}
 	if path, linked := match(value); path != "" {

@@ -142,3 +142,33 @@ func TestSearchMentionsFiltersAndPagesInRecencyOrder(t *testing.T) {
 		t.Fatalf("title matches = %+v (%d)", got, count)
 	}
 }
+
+func TestExplicitMentionDestinations(t *testing.T) {
+	root := t.TempDir()
+	files := []string{"report", "report)", "docs/a+b c.md", "docs/a%20b.md"}
+	for _, name := range files {
+		put(t, root, name)
+	}
+	path := filepath.ToSlash(filepath.Join(root, "report"))
+	if runtime.GOOS == "windows" {
+		path = "/" + path
+	}
+	link := (&url.URL{Scheme: "file", Path: path}).String()
+	for _, tc := range []struct{ input, path string }{
+		{"<a href=\"" + link + ")\">open</a>", "report)"},
+		{"<a href=\"" + link + "!\">open</a>", ""},
+		{"report!", "report"},
+		{"[manual](docs/a+b%20c.md)", "docs/a+b c.md"},
+		{"[literal](docs/a%2520b.md)", "docs/a%20b.md"},
+		{"docs/a%20b.md", "docs/a%20b.md"},
+		{"[outside](%2E%2E/report)", ""},
+	} {
+		got := mentionedFiles(root, root, terminalMentions(tc.input), nil, files)
+		if tc.path == "" && len(got) == 0 {
+			continue
+		}
+		if len(got) != 1 || got[0].Path != tc.path {
+			t.Errorf("%q: %+v, want %q", tc.input, got, tc.path)
+		}
+	}
+}

@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestCodexMentionsReadOnlyLinksFromMatchingAssistantMessages(t *testing.T) {
@@ -130,5 +132,37 @@ func TestReportedCodexThreadMustMatchShellWorktree(t *testing.T) {
 	}
 	if got := reportedCodexContext(ctx, thread, other); got != (codexContext{}) {
 		t.Fatalf("accepted a context from a different worktree: %+v", got)
+	}
+}
+
+func TestRolloutReadFailureDiscardsPartialResults(t *testing.T) {
+	const data = `{"type":"session_meta","payload":{"id":"t","cwd":"/old"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"[file](a.md)"}]}}`
+	failed := func() io.Reader {
+		return io.MultiReader(strings.NewReader(data), iotest.ErrReader(io.ErrUnexpectedEOF))
+	}
+	if got := readCodexContext(failed(), "t"); got != (codexContext{}) {
+		t.Fatalf("partial context: %+v", got)
+	}
+	if got := readCodexMentionLinks(failed(), "t"); len(got) != 0 {
+		t.Fatalf("partial links: %+v", got)
+	}
+	if len(readCodexMentionLinks(strings.NewReader(data), "t")) != 1 {
+		t.Fatal("lost final record without a newline")
+	}
+}
+
+func TestMalformedMarkdownKeepsLaterLinks(t *testing.T) {
+	text := strings.Repeat("[x](", 10000) + "[good](a(b).md)"
+	message, err := json.Marshal(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := fmt.Appendf(nil, `{"type":"message","role":"assistant","content":[{"type":"output_text","text":%s}]}`, message)
+	want := []mentionCandidate{{title: "good", value: "a(b).md", explicit: true}}
+	for _, got := range [][]mentionCandidate{terminalMentions(text), appendCodexMessageLinks(nil, payload)} {
+		if !slices.Equal(got, want) {
+			t.Fatalf("unexpected links: %+v", got)
+		}
 	}
 }

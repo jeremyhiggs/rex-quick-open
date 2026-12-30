@@ -87,7 +87,7 @@ func readCodexRollout(input io.Reader, thread string, visit func(string, json.Ra
 			}
 		}
 		if readErr != nil {
-			return matchesThread
+			return readErr == io.EOF && matchesThread
 		}
 	}
 }
@@ -269,11 +269,12 @@ func appendCodexMessageLinks(links []mentionCandidate, payload json.RawMessage) 
 			continue
 		}
 		last := 0
+		ends := markdownEnds(content.Text)
 		for _, indices := range markdownLinkStart.FindAllStringSubmatchIndex(content.Text, -1) {
 			if indices[0] < last || indices[2] == indices[3] {
 				continue
 			}
-			if link, consumed := markdownMention(content.Text[indices[1]:], content.Text[indices[2]:indices[3]]); consumed > 0 {
+			if link, consumed := ends.mention(content.Text, indices[1], content.Text[indices[2]:indices[3]]); consumed > 0 {
 				links = append(links, link)
 				last = indices[1] + consumed
 			}

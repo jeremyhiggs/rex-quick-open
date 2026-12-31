@@ -311,10 +311,10 @@ async function capture(work, rx) {
   await frame(origin, "01-origin", "Agent terminal");
   const picker = await open("quick_open_mentioned_file");
   await shown(picker, "Capture log · dist/capture.txt");
-  await shown(picker, "↑↓ · Enter · Esc/Ctrl+Q Close");
+  await shown(picker, "↑↓ move   enter open   esc/ctrl+q close");
   await frame(picker, "02-mentioned", "Quick Open Mentioned File");
   await resize(picker, 86, 14);
-  await shown(picker, "↑↓ Select  ·  Enter Open with  ·  Ctrl+R Refresh");
+  await shown(picker, "ctrl+r refresh   ↑↓ move   enter open");
   await frame(
     picker,
     "mentioned-landscape",
@@ -325,7 +325,7 @@ async function capture(work, rx) {
   await resize(picker, 43, 25);
   await key(picker, "enter");
   await shown(picker, "Select a viewer");
-  await shown(picker, "Esc/← Back");
+  await shown(picker, "esc/← back");
   await frame(picker, "03-viewers", "Quick Open Mentioned File");
   await backToSearch(picker);
   await key(picker, "esc");
@@ -335,7 +335,12 @@ async function capture(work, rx) {
   const regular = await open("quick_open_file");
   await shown(regular, "README.md");
   assert.ok(!(await screen(regular)).includes("dist/capture.txt"));
+  await shown(regular, "Search");
   await frame(regular, "regular-picker", "Quick Open File");
+  for (const char of ".md") await key(regular, char);
+  await shown(regular, "2 of 2 matches");
+  assert.equal((await screen(regular)).split("\n")[0].trim(), ".md");
+  await frame(regular, "regular-query", "Quick Open File");
   await call("server.config_reload", {});
   await key(regular, "esc");
   await restored();

@@ -131,9 +131,9 @@ Quick Open 0.3.0 requires **Rex Server 1.1.0 or later** on each host that
 provides the action or runs the picker. Rex Server 1.1.0 previews with Lua
 block support also work, starting with preview 2.
 
-If you use [Amber](../README.md#install-with-amber), pin the Lua plugin and
+If you use [Amber](usage.md#install-with-amber), pin the Lua plugin and
 install the matching executable on each host. Skip standalone registration.
-Follow the [Amber upgrade steps](../README.md#upgrade-with-amber) to keep the
+Follow the [Amber upgrade steps](usage.md#upgrade-with-amber) to keep the
 two versions in sync.
 
 ### Standalone installation

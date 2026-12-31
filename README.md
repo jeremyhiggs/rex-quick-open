@@ -342,7 +342,9 @@ Run `mise run bench` to measure the Go matcher and Git discovery.
 ## Development and releases
 
 Run `mise install`, `mise run format`, and `mise run validate`.
-See [repository instructions](AGENTS.md) for lint and maintainability checks.
+To run just the Go, Lua and shell suites, use `mise run test`.
+See the [test placement guidelines](AGENTS.md#test-placement) when adding tests.
+
 GitHub CI verifies the checksums of all four archives, then extracts and runs
 each executable on its target platform. Sample builds passed live tests on Apple Silicon and Linux
 x86-64. The tests included a preview from Mac to a Linux host.

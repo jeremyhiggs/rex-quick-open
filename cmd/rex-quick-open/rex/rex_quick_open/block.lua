@@ -3,6 +3,7 @@ local typing_delay = 0.045
 local plain = rex.tui.style({})
 local heading = rex.tui.style({ bold = true })
 local muted = rex.tui.style({ fg = { dark = "#91a2be", light = "#53647e" } })
+local divider = rex.tui.style({ fg = { dark = "#465267", light = "#b4c1d3" } })
 local path_style = rex.tui.style({ fg = { dark = "#91bafa", light = "#345a93" } })
 local highlight = { dark = "#293d5c", light = "#dceaff" }
 local selected_row = rex.tui.style({ fg = { dark = "#f0f5ff", light = "#162941" }, bg = highlight, bold = true })
@@ -166,6 +167,11 @@ local function draw(self, frame)
 	end
 	frame:print(3, 2, muted(status))
 	local rows = math.max(0, frame.height - 3)
+	if frame.height >= 8 and frame.width > 4 then
+		frame:print(3, frame.height - 1, divider(string.rep("─", frame.width - 4)))
+		-- Leave a blank row above the rule when the pane has room.
+		rows = rows - (frame.height >= 12 and 2 or 1)
+	end
 	local first = math.max(1, (list.index or 1) - rows + 1)
 	for i = first, math.min(#entries, first + rows - 1) do
 		local entry = entries[i]

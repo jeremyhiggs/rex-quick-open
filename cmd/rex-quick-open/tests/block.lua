@@ -374,9 +374,27 @@ block_type.draw(picker, frame)
 assert(row_text[1]:find("first/", 1, true), "the viewer heading must show the distinguishing directory")
 assert(row_text[8] == "enter run   esc/← back   ctrl+q close")
 frame.width = 26
+row_text = {}
 block_type.draw(picker, frame)
+assert(row_text[7]:find("─", 1, true), "the viewer menu separates shortcuts from choices")
 assert(row_text[8] == "esc/← back   ctrl+q close")
 frame.width = 43
+
+reopen()
+for i = 1, 12 do
+	picker.cache.matches[i] = { path = "file" .. i }
+end
+picker.cache.index = 12
+frame.height = 12
+row_text = {}
+block_type.draw(picker, frame)
+assert(row_text[9] == "› file12" and not row_text[10], "leave space between the selection and the divider")
+assert(row_text[11]:find("─", 1, true) and row_text[12]:find("close", 1, true))
+frame.height = 4
+row_text = {}
+block_type.draw(picker, frame)
+assert(row_text[3] == "› file12" and row_text[4]:find("close", 1, true), "keep the result in a short pane")
+frame.height = 8
 
 picker.options.mentioned = true
 picker.options.query = "hid"

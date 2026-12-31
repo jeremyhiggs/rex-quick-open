@@ -17,6 +17,7 @@ vale = "3.30.0"
 jscpd = "5.4.3"
 dprint = "0.66.2"
 node = "24.22.2"
+ffmpeg = "9.1.0"
 oxlint = "1.96.0"
 "npm:prettier" = "3.8.1"
 "npm:markdownlint-cli2" = "0.24.2"
@@ -150,7 +151,7 @@ run = "govulncheck ./..."
 [tasks."capture:demo"]
 description = "Capture native Rex Quick Open in a disposable macOS server and window"
 depends = ["build"]
-tools = { "github:openclaw/Peekaboo" = "4.9.10", ffmpeg = "9.1.0" }
+tools = { "github:openclaw/Peekaboo" = "4.9.10" }
 run = "node scripts/capture-demo.mjs"
 
 [tasks."capture:mobile-focus"]

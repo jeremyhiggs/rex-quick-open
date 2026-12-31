@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { addAbortListener, once } from "node:events";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import {
   copyFile,
   mkdir,
@@ -10,8 +11,43 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+
+export function findBrowser() {
+  const override =
+    process.env.REX_CAPTURE_CHROMIUM || process.env.REX_CAPTURE_CHROME;
+  const names = override
+    ? [override]
+    : [
+        "chromium",
+        "chromium-browser",
+        "google-chrome",
+        "google-chrome-stable",
+        "chrome",
+      ];
+  const dirs = (process.env.PATH || "").split(delimiter).filter(Boolean);
+  for (const name of names) {
+    const paths = name.includes("/")
+      ? [name]
+      : dirs.map((dir) => join(dir, name));
+    for (const path of paths) {
+      try {
+        accessSync(path, constants.X_OK);
+        if (!statSync(path).isFile()) continue;
+        // Start the Mac app from its bundle so it can find its helpers.
+        return process.platform === "darwin" ? realpathSync(path) : path;
+      } catch {
+        // Try the next path.
+      }
+    }
+  }
+  throw new Error(
+    override
+      ? `Cannot run the configured browser: ${override}. Check REX_CAPTURE_CHROMIUM or REX_CAPTURE_CHROME.`
+      : "No Chromium or Chrome executable found on PATH. Install Chromium or set REX_CAPTURE_CHROMIUM to its executable path.",
+  );
+}
 
 export async function waitFor(read, description, signal) {
   const deadline = performance.now() + 5000;
@@ -30,7 +66,7 @@ function connect(endpoint, onFrame) {
   const pending = new Map();
   function disconnect() {
     for (const request of pending.values()) {
-      request.reject(new Error("Chrome disconnected during the recording."));
+      request.reject(new Error("Browser disconnected during the recording."));
     }
     pending.clear();
   }
@@ -61,13 +97,13 @@ function connect(endpoint, onFrame) {
     async call(method, params = {}) {
       await opened;
       if (socket.readyState !== WebSocket.OPEN) {
-        throw new Error("Chrome disconnected during the recording.");
+        throw new Error("Browser disconnected during the recording.");
       }
       const id = ++nextID;
       const result = Promise.withResolvers();
       pending.set(id, result);
       const timeout = setTimeout(
-        () => result.reject(new Error(`Chrome did not answer ${method}.`)),
+        () => result.reject(new Error(`Browser did not answer ${method}.`)),
         5000,
       );
       try {
@@ -133,7 +169,7 @@ export async function recordViewport(
     blockTitle = "Rex block",
     bounds = [0.1, 0.1, 0.8, 0.66],
     mobile = true,
-    chrome = process.env.REX_CAPTURE_CHROME || "google-chrome",
+    chrome = findBrowser(),
     ffmpeg = process.env.REX_CAPTURE_FFMPEG || "ffmpeg",
     signal = new AbortController().signal,
   },
@@ -157,11 +193,11 @@ export async function recordViewport(
     ],
     { env: { ...process.env, TMPDIR: work }, stdio: "ignore" },
   );
-  let chromeSession, recorder, timer, lastFrame;
+  let browserSession, recorder, timer, lastFrame;
   const movie = join(work, "viewport.mp4");
   const staged = join(output, `.${basename(work)}.mp4`);
   const cancel = addAbortListener(signal, () => {
-    chromeSession?.close();
+    browserSession?.close();
     recorder?.child.kill();
     browser.child.kill();
   });
@@ -180,13 +216,13 @@ export async function recordViewport(
         }).then((response) => response.json());
         return tabs.find((tab) => tab.type === "page")?.webSocketDebuggerUrl;
       },
-      "a Chrome recording tab",
+      "a browser recording tab",
       signal,
     );
-    chromeSession = connect(endpoint, (frame) => {
+    browserSession = connect(endpoint, (frame) => {
       lastFrame = frame;
     });
-    const send = chromeSession.call;
+    const send = browserSession.call;
     await send("Emulation.setDeviceMetricsOverride", {
       width,
       height,
@@ -238,7 +274,7 @@ export async function recordViewport(
       Math.min(dimensions.columns, dimensions.rows) <= 0
     )
       throw new Error(
-        "Chrome did not lay out the block in the requested viewport.",
+        "Browser did not lay out the block in the requested viewport.",
       );
     await evaluate('document.querySelector("article").hidden = true');
 
@@ -312,7 +348,7 @@ export async function recordViewport(
   } finally {
     cancel[Symbol.dispose]();
     clearInterval(timer);
-    chromeSession?.close();
+    browserSession?.close();
     await Promise.all([stopProcess(recorder), stopProcess(browser)]);
     await rm(staged, { force: true });
     await rm(work, { recursive: true, force: true });

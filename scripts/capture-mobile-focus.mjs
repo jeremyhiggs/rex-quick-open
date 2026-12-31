@@ -15,6 +15,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
+  findBrowser,
   recordViewport,
   waitFor as waitForCapture,
 } from "../skills/rex-block-capture/scripts/record-rex-viewport.mjs";
@@ -40,7 +41,7 @@ const helper = fileURLToPath(
   new URL("../dist/rex-quick-open", import.meta.url),
 );
 const output = fileURLToPath(new URL("../dist/mobile-focus", import.meta.url));
-const chrome = process.env.REX_CAPTURE_CHROME || "google-chrome";
+const browser = findBrowser();
 const recordVideo = process.argv.includes("--video");
 const demoViewports = [
   {
@@ -112,12 +113,12 @@ async function screenshot(work, name, capture, title, width, height) {
     </style><main><h1>${title}</h1><section>${capture}</section></main>`,
   );
   await execute(
-    chrome,
+    browser,
     [
       "--headless",
       "--no-sandbox",
       "--disable-dev-shm-usage",
-      `--user-data-dir=${join(work, "chrome")}`,
+      `--user-data-dir=${join(work, "chromium")}`,
       `--window-size=${width},${height}`,
       `--screenshot=${join(output, `${name}.png`)}`,
       pathToFileURL(page).href,
@@ -243,7 +244,7 @@ async function capture(work, rx) {
       await recordViewport(
         {
           ...layout,
-          chrome,
+          chrome: browser,
           signal,
           sessionTitle: "Sample API",
           blockTitle: "Quick Open Mentioned File",

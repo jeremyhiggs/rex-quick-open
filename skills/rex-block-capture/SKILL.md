@@ -22,7 +22,7 @@ Run the same Quick Open workflow in all three layouts.
 
 Save a screenshot and a short recording for each layout. Put the verified
 assets under `docs/assets/` and link them from the README and PR. Use the
-[feature demo tasks](../../README.md#feature-demos). If a layout is pending,
+[feature demo tasks](../../docs/development.md#feature-demos). If a layout is pending,
 record what blocked it.
 
 ## Recording workflow

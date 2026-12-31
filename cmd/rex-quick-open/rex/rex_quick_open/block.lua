@@ -114,10 +114,10 @@ local function draw(self, frame)
 	if cache.refreshing and not menu then
 		status = "Refreshing…"
 	end
-	local hints = "Esc/Ctrl+Q/q Close"
+	local hints = "Esc/Ctrl+Q Close"
 	if menu then
 		frame:print(1, 1, heading("Open with · " .. one_line(file_label(menu.file, self.options.mentioned))))
-		hints = "↑↓ Select  ·  Enter Confirm  ·  Esc/← Back  ·  Ctrl+Q/q Close"
+		hints = "↑↓ Select  ·  Enter Confirm  ·  Esc/← Back  ·  Ctrl+Q Close"
 	elseif cache.field then
 		frame:field(cache.field, 1, 1)
 		local enter = self.options.viewer and "Preview" or "Open with"
@@ -149,8 +149,8 @@ local function draw(self, frame)
 	if frame.height > 2 then
 		if cache.field and frame.width < 69 then
 			if menu then
-				hints = frame.width >= 41 and "↑↓ · Enter · Esc/← Back · Ctrl+Q/q Close"
-					or "Esc Back · Ctrl+Q/q Close"
+				hints = frame.width >= 41 and "↑↓ · Enter · Esc/← Back · Ctrl+Q Close"
+					or "Esc Back · Ctrl+Q Close"
 			else
 				hints = "↑↓ · Enter · Esc/Ctrl+Q Close"
 			end
@@ -347,7 +347,7 @@ local function key(self, event)
 		cache.menu = nil
 		return
 	end
-	if event.key == "esc" or event.key == "ctrl+q" or (event.key == "q" and (menu or not cache.field)) then
+	if event.key == "esc" or event.key == "ctrl+q" then
 		dismiss(self)
 		return
 	end

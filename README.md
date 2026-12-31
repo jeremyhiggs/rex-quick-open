@@ -371,9 +371,20 @@ native Mac client. Use a screenshot and a short recording for each layout.
 Save the verified assets under `docs/assets/` and link them in the README
 and PR. Close the disposable Rex sessions after capture.
 
-On Linux, run `mise run capture:mentioned` with Rex 1.1, Google Chrome, and
-FFmpeg. It saves `mentioned-iphone` at 430 × 932 and `mentioned-desktop`
-at 1280 × 800. Both run live Rex blocks in Chrome at the target size.
+Run `mise install` on the capture host. Both recording tasks use the same
+FFmpeg version from `mise.toml`. Mise also supplies Node.js 24.
+
+For browser captures, install Rex 1.1 and Chromium on the host. The scripts
+look for Chromium on PATH, then Chrome. If neither is available, they stop
+before starting Rex. To use a browser outside PATH, set `REX_CAPTURE_CHROMIUM`
+to its executable. For example, on macOS you can run the browser checks with
+
+```sh
+REX_CAPTURE_CHROMIUM="/Applications/Chromium.app/Contents/MacOS/Chromium" mise run capture:mobile-focus
+```
+
+On Linux, run `mise run capture:mentioned` to record live Rex blocks.
+It saves `mentioned-iphone` at 430 × 932 and `mentioned-desktop` at 1280 × 800.
 Run `mise run capture:mobile-focus` for portrait and landscape focus checks.
 
 On macOS, run `mise run capture:demo -- --mentioned` to record the same

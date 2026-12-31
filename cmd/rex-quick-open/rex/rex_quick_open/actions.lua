@@ -515,7 +515,7 @@ return function(config)
 	end
 
 	rex.bind("escape", close_video)
-	rex.bind("q", close_video)
+	rex.bind("ctrl+q", close_video)
 
 	local function existing_pickers(session, origin, host)
 		local previous = {}

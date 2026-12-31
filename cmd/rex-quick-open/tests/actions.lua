@@ -790,12 +790,16 @@ local video = actions.quick_open_backend({}, request)
 assert(video.viewer == "timg" and video_zoom.block_id == video.block_id and video_zoom.zoom)
 local video_context = { session_id = "session", block_id = video.block_id }
 assert(not bindings.escape({ session_id = "session", block_id = "origin" }))
-assert(not bindings.q({ session_id = "other", block_id = video.block_id }))
+assert(not bindings.q, "Quick Open must leave plain q to the focused application")
+local close_video = bindings["ctrl+q"]
+assert(not close_video({ session_id = "session", block_id = "origin" }))
+assert(not close_video({ session_id = "other", block_id = video.block_id }))
 assert(bindings.escape(video_context) and closed[video.block_id])
 assert(not bindings.escape(video_context), "closed previews no longer handle keys")
 video = actions.quick_open_backend({}, request)
 video_context.block_id = video.block_id
-assert(bindings.q(video_context) and closed[video.block_id])
+assert(close_video(video_context) and closed[video.block_id])
+assert(not close_video(video_context), "Ctrl+Q falls through after the video closes")
 ctx.origin, platform, remote_control = "palette", "ios", true
 client_actions = { { name = "pane.focus.down" } }
 local direct_video = actions.quick_open_file(ctx, { path = "clip.mp4", viewer = "timg" })

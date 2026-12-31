@@ -1,8 +1,12 @@
 local page_size = 50
 local typing_delay = 0.045
-local selected_row = rex.tui.style({ fg = "#ffffff", bg = "#294573", bold = true })
+local plain = rex.tui.style({})
 local heading = rex.tui.style({ bold = true })
-local muted = rex.tui.style({ dim = true })
+local muted = rex.tui.style({ fg = { dark = "#91a2be", light = "#53647e" } })
+local path_style = rex.tui.style({ fg = { dark = "#91bafa", light = "#345a93" } })
+local highlight = { dark = "#293d5c", light = "#dceaff" }
+local selected_row = rex.tui.style({ fg = { dark = "#f0f5ff", light = "#162941" }, bg = highlight, bold = true })
+local selected_detail = rex.tui.style({ fg = { dark = "#bdd6ff", light = "#345a7d" }, bg = highlight })
 
 local function backend(self, operation, args)
 	args.operation = operation
@@ -17,14 +21,14 @@ local function one_line(text)
 	return text:gsub("[%z\1-\31\127]", " ")
 end
 
-local function file_label(file, mentioned)
+local function file_path(file)
 	local path = file.path
 	if file.end_line then
 		path = string.format("%s:%d-%d", path, file.start_line, file.end_line)
 	elseif file.start_line then
 		path = string.format("%s:%d", path, file.start_line)
 	end
-	return mentioned and file.title and (file.title .. " · " .. path) or path
+	return path
 end
 
 local function update_results(self, result, last_row)
@@ -105,6 +109,41 @@ local function search(self, offset, last_row, typing)
 	end)
 end
 
+local function draw_footer(frame, cache, viewer)
+	local width, y = frame.width, frame.height
+	local margin = width >= 40 and 3 or 1
+	local x = margin
+	local hints = {}
+	local function add(key, action)
+		local size = rex.text.width(key) + 1 + #action
+		if x + size - 1 <= width then
+			hints[#hints + 1] = { key = key, action = action, size = size }
+			x = x + size + 3
+		end
+	end
+	-- Reserve the most important shortcuts first, then draw from left to right.
+	add((cache.menu or width < 16) and "ctrl+q" or "esc/ctrl+q", "close")
+	if cache.menu then
+		add("esc/←", "back")
+	end
+	if cache.field then
+		add("enter", cache.menu and "run" or viewer and "preview" or "open")
+		add("↑↓", "move")
+		if not cache.menu then
+			add("ctrl+r", "refresh")
+			if cache.count > page_size then
+				add("pgup/pgdn", "page")
+			end
+		end
+	end
+	x = margin
+	for i = #hints, 1, -1 do
+		local h = hints[i]
+		frame:print(x, y, heading(h.key), muted(" " .. h.action))
+		x = x + h.size + 3
+	end
+end
+
 local function draw(self, frame)
 	local cache = self.cache
 	local menu = cache.menu
@@ -114,48 +153,40 @@ local function draw(self, frame)
 	if cache.refreshing and not menu then
 		status = "Refreshing…"
 	end
-	local hints = "Esc/Ctrl+Q Close"
 	if menu then
-		frame:print(1, 1, heading("Open with · " .. one_line(file_label(menu.file, self.options.mentioned))))
-		hints = "↑↓ Select  ·  Enter Confirm  ·  Esc/← Back  ·  Ctrl+Q Close"
+		local file = menu.file
+		local title = self.options.mentioned and file.title
+		local label = (title and title .. " · " or "") .. file_path(file)
+		frame:print(3, 1, heading("Open with"), muted(" · "), path_style(one_line(label)))
 	elseif cache.field then
 		frame:field(cache.field, 1, 1)
-		local enter = self.options.viewer and "Preview" or "Open with"
-		hints = "↑↓ Select  ·  Enter " .. enter .. "  ·  Ctrl+R Refresh  ·  Esc/Ctrl+Q Close"
-		if cache.count > page_size and frame.width >= 88 then
-			hints = hints .. "  ·  PgUp/PgDn Page"
+		if cache.field.text == "" and frame.width >= 8 then
+			frame:print(3, 1, muted("Search"))
 		end
 	end
-	frame:print(1, 2, muted(status))
+	frame:print(3, 2, muted(status))
 	local rows = math.max(0, frame.height - 3)
 	local first = math.max(1, (list.index or 1) - rows + 1)
 	for i = first, math.min(#entries, first + rows - 1) do
 		local entry = entries[i]
-		local label = menu and entry.title or file_label(entry, self.options.mentioned)
-		if entry.reason then
-			label = label .. " · " .. entry.reason
+		local title = (menu or self.options.mentioned) and entry.title
+		local label = title or file_path(entry)
+		local detail = entry.reason
+		if not menu and title then
+			detail = file_path(entry)
 		end
-		label = one_line(label)
 		local row = i - first + 3
-		if i == list.index then
+		local selected = i == list.index
+		if selected then
 			frame:print(1, row, selected_row(string.rep(" ", frame.width)))
-			frame:print(1, row, selected_row("› " .. label))
-		elseif entry.reason then
-			frame:print(1, row, muted("  " .. label))
-		else
-			frame:print(1, row, "  " .. label)
 		end
+		local main = selected and selected_row or entry.reason and muted or (title and not menu) and heading or plain
+		local secondary = selected and selected_detail or entry.reason and muted or path_style
+		local prefix = selected and "› " or "  "
+		frame:print(1, row, main(prefix .. one_line(label)), secondary(detail and " · " .. one_line(detail) or ""))
 	end
 	if frame.height > 2 then
-		if cache.field and frame.width < 69 then
-			if menu then
-				hints = frame.width >= 41 and "↑↓ · Enter · Esc/← Back · Ctrl+Q Close"
-					or "Esc Back · Ctrl+Q Close"
-			else
-				hints = "↑↓ · Enter · Esc/Ctrl+Q Close"
-			end
-		end
-		frame:print(1, frame.height, muted(hints))
+		draw_footer(frame, cache, self.options.viewer)
 	end
 end
 

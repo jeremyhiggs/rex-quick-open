@@ -10,7 +10,13 @@ local preview_error, on_detach, on_refresh, on_prepare
 local picker_root = root
 local scan_pending
 local hidden = "z/hidden.txt"
+local styles = {}
 rex = {
+	text = {
+		width = function(value)
+			return #(value:gsub("↑", "u"):gsub("↓", "d"):gsub("←", "l"))
+		end,
+	},
 	block_type = function(spec)
 		block_types[spec.name] = spec
 	end,
@@ -18,6 +24,7 @@ rex = {
 		style = function(options)
 			assert(type(options) == "table")
 			return function(value)
+				styles[value] = options
 				return value
 			end
 		end,
@@ -338,20 +345,38 @@ local row_text = {}
 local frame = {
 	width = 43,
 	height = 8,
-	print = function(_, _, row, text)
-		row_text[row] = text:sub(1, 43)
+	print = function(self, x, row, ...)
+		local text = table.concat({ ... })
+		if row == self.height then
+			assert(x + rex.text.width(text) - 1 <= self.width)
+			if x > 3 then
+				text = row_text[row] .. "   " .. text
+			end
+		end
+		row_text[row] = row == self.height and text or text:sub(1, self.width)
 	end,
-	field = function() end,
+	field = function(_, field, x, row)
+		assert(x == 1 and row == 1)
+		row_text[row] = field.text
+	end,
 }
 local basename = string.rep("s", 46) .. ".txt"
 reopen()
 picker.cache.matches =
 	{ { path = "first/" .. basename, title = basename }, { path = "second/" .. basename, title = basename } }
 block_type.draw(picker, frame)
+assert(row_text[1] == "hid", "the search hint must not overlap the query")
+assert(styles.enter.bold and styles[" open"].fg and not styles[" open"].bold)
+assert(row_text[8]:find("esc/ctrl+q close", 1, true))
 assert(row_text[3]:find("first/", 1, true) and row_text[4]:find("second/", 1, true))
 block_type.key(picker, { key = "enter" })
 block_type.draw(picker, frame)
 assert(row_text[1]:find("first/", 1, true), "the viewer heading must show the distinguishing directory")
+assert(row_text[8] == "enter run   esc/← back   ctrl+q close")
+frame.width = 26
+block_type.draw(picker, frame)
+assert(row_text[8] == "esc/← back   ctrl+q close")
+frame.width = 43
 
 picker.options.mentioned = true
 picker.options.query = "hid"
@@ -370,8 +395,8 @@ assert(not picker.cache.field and not picker.cache.menu and #picker.cache.matche
 block_type.key(picker, { key = "enter" })
 assert(not picker.cache.menu and #opened_files == opens_before)
 block_type.draw(picker, frame)
-assert(row_text[2]:find("Reopen Quick Open", 1, true) and row_text[8]:find("Close", 1, true))
-assert(row_text[8]:find("Esc/Ctrl+Q Close", 1, true))
+assert(row_text[2]:find("Reopen Quick Open", 1, true))
+assert(row_text[8]:find("esc/ctrl+q close", 1, true))
 local before_dismissal = detached
 block_type.key(picker, { key = "q", text = "q" })
 assert(detached == before_dismissal and not picker.cache.dismissed, "q cannot dismiss an invalidated picker")

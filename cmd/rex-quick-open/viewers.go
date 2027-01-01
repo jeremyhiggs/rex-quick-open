@@ -75,7 +75,7 @@ var registry = []viewerSpec{
 		switch strings.ToLower(filepath.Ext(p)) {
 		case ".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi", ".wmv", ".mpeg", ".mpg", ".ogv", ".3gp", ".flv", ".mts", ".m2ts", ".vob":
 			// Play the video once with Kitty graphics.
-			return []string{"-V", "-pk", "--loops=1", "--", p}
+			return []string{"-V", "-pk", "--upscale", "--center", "--loops=1", "--", p}
 		}
 		return nil
 	}},
@@ -128,8 +128,29 @@ func leafArgs(p string, text bool, header []byte) []string {
 	return nil
 }
 
-func probeCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
+func absolutePathList(path string) string {
+	var dirs []string
+	for _, dir := range filepath.SplitList(path) {
+		// Skip paths that could run code from the worktree.
+		if filepath.IsAbs(dir) && !strings.ContainsAny(dir, "\r\n") {
+			dirs = append(dirs, dir)
+		}
+	}
+	return strings.Join(dirs, string(os.PathListSeparator))
+}
+
+func viewerCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, exe, args...)
+	// Use the host's home for both checks and launches. PATH shims can
+	// change behavior in a checkout. Every viewer gets an absolute file path.
+	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
+		cmd.Dir = home
+	}
+	return cmd
+}
+
+func probeCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
+	cmd := viewerCommand(ctx, exe, args...)
 	// A wrapper's child may keep the captured pipes open after cancellation.
 	cmd.WaitDelay = 250 * time.Millisecond
 	return cmd
@@ -139,7 +160,10 @@ func probeCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
 // and that its version meets our requirements.
 func leafUnavailable(ctx context.Context, exe string) string {
 	help, err := probeCommand(ctx, exe, "--help").Output()
-	if err != nil || !bytes.Contains(help, []byte("leaf [open]")) || !bytes.Contains(help, []byte("--type")) {
+	if err != nil {
+		return "Cannot run Leaf Reader from PATH"
+	}
+	if !bytes.Contains(help, []byte("leaf [open]")) || !bytes.Contains(help, []byte("--type")) {
 		return "Leaf Reader not installed"
 	}
 	version, err := probeCommand(ctx, exe, "version").Output()
@@ -208,8 +232,74 @@ func inventoryFile(root, relative string) (string, error) {
 	return p, nil
 }
 
-func viewers(root, relative string) ([]viewer, error) {
+func previewPath(root, relative string) (string, error) {
 	p, err := inventoryFile(root, relative)
+	if err != nil {
+		return "", err
+	}
+	return resolvePreviewPath(root, p)
+}
+
+func resolvePreviewPath(root, path string) (string, error) {
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	resolvedPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	relativeToRoot, err := filepath.Rel(resolvedRoot, resolvedPath)
+	if err != nil || !filepath.IsLocal(relativeToRoot) {
+		return "", fmt.Errorf("file resolves outside the worktree: %s", path)
+	}
+	return resolvedPath, nil
+}
+
+func resolveFile(root, relative string, linked bool) (string, error) {
+	if linked {
+		return linkedFile(root, relative)
+	}
+	return inventoryFile(root, relative)
+}
+
+func viewers(root, relative string, linked bool) ([]viewer, error) {
+	p, err := resolveFile(root, relative, linked)
+	if err != nil {
+		return nil, err
+	}
+	return viewersForPath(p, "")
+}
+
+type viewerMenuResult struct {
+	Choices      []viewer `json:"choices"`
+	PreviewError string   `json:"preview_error,omitempty"`
+}
+
+func viewerMenu(root, relative string, linked bool, requested string) (viewerMenuResult, error) {
+	path, err := resolveFile(root, relative, linked)
+	if err != nil {
+		return viewerMenuResult{}, err
+	}
+	if !linked {
+		if _, err := resolvePreviewPath(root, path); err != nil {
+			return viewerMenuResult{PreviewError: err.Error()}, nil
+		}
+	}
+	choices, err := viewersForPath(path, requested)
+	return viewerMenuResult{Choices: choices}, err
+}
+
+func viewersForPath(p, requested string) ([]viewer, error) {
+	// Rex adds its own bin directory to PATH when it starts a pane.
+	// Restore the same search path for both checks and launches.
+	if path := os.Getenv("REX_QUICK_OPEN_VIEWER_PATH"); path != "" {
+		if err := os.Setenv("PATH", absolutePathList(path)); err != nil {
+			return nil, err
+		}
+	}
+
+	p, err := filepath.Abs(p)
 	if err != nil {
 		return nil, err
 	}
@@ -226,6 +316,9 @@ func viewers(root, relative string) ([]viewer, error) {
 	text := !bytes.ContainsRune(buf[:n], 0)
 	result := make([]viewer, 0, len(registry))
 	for _, spec := range registry {
+		if requested != "" && spec.id != requested {
+			continue
+		}
 		args := spec.args(p, text, buf[:n])
 		if args == nil {
 			continue
@@ -266,8 +359,17 @@ func viewers(root, relative string) ([]viewer, error) {
 	return result, nil
 }
 
-func launchViewer(root, relative, id string) error {
-	vs, err := viewers(root, relative)
+func launchViewer(root, relative, id string, linked bool) error {
+	p, err := resolveFile(root, relative, linked)
+	if err != nil {
+		return err
+	}
+	if !linked {
+		if _, err := resolvePreviewPath(root, p); err != nil {
+			return err
+		}
+	}
+	vs, err := viewersForPath(p, id)
 	if err != nil {
 		return err
 	}
@@ -282,21 +384,23 @@ func launchViewer(root, relative, id string) error {
 		// SIGTERM to clean up the private config. Leave Ctrl-C to the viewer.
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGTERM)
 		defer stop()
-		cmd := exec.CommandContext(ctx, v.command[0], v.command[1:]...)
-		cmd.Dir = root
+		cmd := viewerCommand(ctx, v.command[0], v.command[1:]...)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		// Block less from running commands, editing files, writing logs or
 		// using input filters.
-		cmd.Env = viewerEnvironment(os.Environ())
+		cmd.Env = viewerEnvironment(cmd.Environ())
 		if id == "leaf" {
 			config, err := leafReadOnlyConfig()
 			if err != nil {
 				return err
 			}
 			defer os.RemoveAll(config)
-			cmd.Env = append(leafEnvironment(cmd.Env), "XDG_CONFIG_HOME="+config, "XDG_DATA_HOME="+config)
+			cmd.Env = leafPreviewEnvironment(cmd.Env, config)
+		}
+		if id == "timg" || id == "icat" {
+			return showMedia(ctx, cmd, id == "timg")
 		}
 		return cmd.Run()
 	}
@@ -376,4 +480,34 @@ func leafEnvironment(env []string) []string {
 		}
 		return false
 	})
+}
+
+func leafPreviewEnvironment(env []string, config string) []string {
+	// Keep the shim's config and tools available while Leaf uses private XDG directories.
+	home := os.Getenv("MISE_TILDE_HOME")
+	if !filepath.IsAbs(home) {
+		home, _ = os.UserHomeDir()
+	}
+	dataHome := filepath.Join(home, ".local", "share")
+	if runtime.GOOS == "windows" {
+		dataHome = os.Getenv("LOCALAPPDATA")
+	}
+	env = leafEnvironment(env)
+	env = preserveMiseDir(env, "MISE_CONFIG_DIR", "XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	env = preserveMiseDir(env, "MISE_DATA_DIR", "XDG_DATA_HOME", dataHome)
+	return append(env, "XDG_CONFIG_HOME="+config, "XDG_DATA_HOME="+config)
+}
+
+func preserveMiseDir(env []string, miseKey, xdgKey, defaultHome string) []string {
+	if os.Getenv(miseKey) != "" {
+		return env
+	}
+	home := os.Getenv(xdgKey)
+	if !filepath.IsAbs(home) {
+		home = defaultHome
+	}
+	if filepath.IsAbs(home) {
+		return append(env, miseKey+"="+filepath.Join(home, "mise"))
+	}
+	return env
 }

@@ -10,13 +10,15 @@ import (
 	"os/exec"
 	"path"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
-)
 
-const pickerLimit = 1998 // Reserve two native picker rows for refresh and Back.
+	"github.com/junegunn/fzf/src/algo"
+	"github.com/junegunn/fzf/src/util"
+)
 
 var errNotWorktree = errors.New("not a Git worktree")
 
@@ -72,8 +74,26 @@ func discover(ctx context.Context, root string, tracked bool) ([]byte, error) {
 	return gitOutput(ctx, root, "ls-files", "-z", "--others", "--exclude-standard")
 }
 
-func discoverAll(ctx context.Context, root string) ([]byte, error) {
+func listAllFiles(ctx context.Context, root string) ([]byte, error) {
 	return gitOutput(ctx, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate")
+}
+
+func discoverAll(ctx context.Context, root string) ([]byte, error) {
+	data, err := listAllFiles(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	// Git emits untracked and tracked files separately. Sort once per scan.
+	files := paths(data)
+	if !slices.IsSorted(files) {
+		slices.Sort(files)
+		data = data[:0]
+		for _, file := range files {
+			data = append(data, file...)
+			data = append(data, 0)
+		}
+	}
+	return data, nil
 }
 
 func paths(data []byte) []string {
@@ -83,40 +103,8 @@ func paths(data []byte) []string {
 	return strings.Split(string(bytes.TrimSuffix(data, []byte{0})), "\x00")
 }
 
-// Rank a match with no gaps above one with gaps. Search ranks file names
-// above matches in the full path.
-func fuzzy(value string, query []rune) (int, bool) {
-	if len(query) == 0 {
-		return 0, true
-	}
-	// Prefer a match with no gaps, even if the first letter occurs sooner.
-	lower := strings.ToLower(value)
-	if start := strings.Index(lower, string(query)); start >= 0 {
-		return len(query)*1000 - (len(query)-1)*4 - utf8.RuneCountInString(lower[:start]), true
-	}
-	j, first, last, prev, run, best := 0, 0, 0, -2, 0, 0
-	i := -1
-	for _, r := range lower {
-		i++
-		if r != query[j] {
-			continue
-		}
-		if j == 0 {
-			first = i
-		}
-		if i == prev+1 {
-			run++
-		} else {
-			run = 1
-		}
-		best = max(best, run)
-		last, prev = i, i
-		j++
-		if j == len(query) {
-			return best*1000 - (last-first)*4 - first, true
-		}
-	}
-	return 0, false
+func init() {
+	algo.Init("path")
 }
 
 func better(a, b match) bool {
@@ -143,34 +131,83 @@ func display(s string) string {
 	}, s)
 }
 
-func search(files []string, query string, limit int) ([]match, int) {
-	q := []rune(strings.ToLower(query))
-	seen := make(map[string]struct{}, len(files))
-	results := make(matches, 0, limit)
+func orderedPathPage(files []string, limit, offset int) ([]match, int) {
+	results := make([]match, 0, min(limit, len(files)))
 	total := 0
-	for _, file := range files {
-		// Rex transports paths as JSON strings. Never replace invalid UTF-8
-		// with U+FFFD, which could turn one file's identity into another's.
-		if file == "" || !utf8.ValidString(file) {
+	for i, file := range files {
+		if !validPathEntry(files, i) {
 			continue
 		}
-		if _, ok := seen[file]; ok {
+		if total >= offset && len(results) < limit {
+			results = append(results, match{Path: file})
+		}
+		total++
+	}
+	return displayMatches(results), total
+}
+
+func validPathEntry(files []string, i int) bool {
+	// Rex sends paths as JSON strings. Invalid UTF-8 would change file identities.
+	return files[i] != "" && (i == 0 || files[i-1] != files[i]) && utf8.ValidString(files[i])
+}
+
+func pathMatcher(query string) func(string) (int, bool) {
+	q := algo.NormalizeRunes([]rune(query))
+	if len(q) == 0 {
+		return func(string) (int, bool) { return 0, true }
+	}
+	caseSensitive := query != strings.ToLower(query)
+	slab := util.MakeSlab(100*1024, 2048)
+	var input []byte
+	rank := func(value string) (int, bool) {
+		input = append(input[:0], value...)
+		text := util.ToChars(input)
+		result, _ := algo.FuzzyMatchV2(caseSensitive, true, true, &text, q, false, slab)
+		return result.Score, result.Start >= 0
+	}
+	return func(file string) (int, bool) {
+		base := path.Base(file)
+		if score, ok := rank(base); ok {
+			return score + 1_000_000_000, true
+		}
+		if base == file {
+			return 0, false
+		}
+		return rank(file)
+	}
+}
+
+func search(files []string, query string, limit, offset int) ([]match, int) {
+	ordered := slices.IsSorted(files)
+	if query == "" && ordered {
+		return orderedPathPage(files, limit, offset)
+	}
+	rank := pathMatcher(query)
+	var seen map[string]struct{}
+	if !ordered {
+		seen = make(map[string]struct{}, len(files))
+	}
+	offset = min(offset, len(files))
+	end := offset + min(limit, len(files)-offset)
+	results := make(matches, 0, end)
+	total := 0
+	for i, file := range files {
+		if !validPathEntry(files, i) {
 			continue
 		}
-		seen[file] = struct{}{}
-		name := path.Base(file)
-		score, ok := fuzzy(name, q)
-		if ok && len(q) > 0 {
-			score += 1_000_000_000
-		} else if !ok {
-			score, ok = fuzzy(file, q)
+		if seen != nil {
+			if _, ok := seen[file]; ok {
+				continue
+			}
+			seen[file] = struct{}{}
 		}
+		score, ok := rank(file)
 		if !ok {
 			continue
 		}
 		total++
 		m := match{Path: file, score: score}
-		if len(results) < limit {
+		if len(results) < end {
 			heap.Push(&results, m)
 		} else if better(m, results[0]) {
 			results[0] = m
@@ -178,9 +215,13 @@ func search(files []string, query string, limit int) ([]match, int) {
 		}
 	}
 	sort.Slice(results, func(i, j int) bool { return better(results[i], results[j]) })
+	return displayMatches(results[min(offset, len(results)):]), total
+}
+
+func displayMatches(results []match) []match {
 	for i := range results {
 		results[i].Title = display(path.Base(results[i].Path))
 		results[i].Directory = display(path.Dir(results[i].Path))
 	}
-	return results, total
+	return results
 }

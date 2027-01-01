@@ -15,8 +15,10 @@ func TestShowSkill(t *testing.T) {
 			t.Fatal("skill command did not print the embedded skill exactly")
 		}
 	}
-	var output bytes.Buffer
-	if err := showSkill([]string{"install"}, &output); err == nil || output.Len() != 0 {
-		t.Fatal("unexpected skill subcommand accepted")
+	for _, subcommand := range []string{"install", "recorder"} {
+		var output bytes.Buffer
+		if err := showSkill([]string{subcommand}, &output); err == nil || output.Len() != 0 {
+			t.Fatalf("unexpected skill subcommand %q accepted", subcommand)
+		}
 	}
 }

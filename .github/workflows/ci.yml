@@ -1,18 +1,22 @@
 name: CI
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 env:
   GOTOOLCHAIN: local
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   validate:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-24.04, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -28,29 +32,16 @@ jobs:
           version: "2026.12.5"
       - run: mise run validate
       - run: mise run bench
-  test-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5
-        with:
-          version: "2026.12.5"
-          install: false
-      - run: mise install go
-      - run: go test ./...
-      - run: go vet ./...
-      - run: go build -trimpath -o dist/ ./cmd/rex-quick-open
-  package:
-    needs: [validate, test-windows]
+      - name: Cross-compile all targets
+        if: runner.os == 'Linux' && github.event_name == 'pull_request'
+        run: "mise run build:linux-amd64 ::: build:linux-arm64 ::: build:macos-amd64 ::: build:macos-arm64"
+  release-plan:
     runs-on: ubuntu-latest
     env:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
     outputs:
       release-tag: ${{ steps.release.outputs.tag }}
       release-notes: ${{ steps.changelog.outputs.changes }}
-      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -84,33 +75,73 @@ jobs:
         run: mise install go:golang.org/x/vuln/cmd/govulncheck
       - if: steps.release.outputs.tag != ''
         run: mise run audit
+  approve-verification:
+    if: github.event_name == 'pull_request'
+    needs: [validate, release-plan]
+    runs-on: ubuntu-24.04
+    environment: pre-merge-verification
+    permissions: {}
+    steps:
+      - run: echo "Native verification approved"
+  package:
+    needs: [validate, release-plan, approve-verification]
+    if: >-
+      !cancelled() && needs.validate.result == 'success' && needs.release-plan.result == 'success' &&
+      ((github.event_name == 'pull_request' && needs.approve-verification.result == 'success') ||
+       github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && needs.release-plan.outputs.release-tag != ''))
+    runs-on: ubuntu-24.04
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5
+        with:
+          version: "2026.12.5"
+          install_args: go
+          cache: false
       - run: mise run package
-      - name: Verify packaged CLI version
-        env:
-          PLATFORM: linux
-          ARCH: amd64
-        run: mise run test:release-binary
+      - id: version
+        run: echo "version=$(cat cmd/rex-quick-open/version.txt)" >> "$GITHUB_OUTPUT"
       - id: upload
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: rex-quick-open-binaries
+          name: rex-quick-open-archives
           path: |
-            dist/rex-quick-open-*
+            dist/rex-quick-open_${{ steps.version.outputs.version }}_darwin_amd64.tar.gz
+            dist/rex-quick-open_${{ steps.version.outputs.version }}_darwin_arm64.tar.gz
+            dist/rex-quick-open_${{ steps.version.outputs.version }}_linux_amd64.tar.gz
+            dist/rex-quick-open_${{ steps.version.outputs.version }}_linux_arm64.tar.gz
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
-  smoke-macos:
-    needs: package
-    strategy:
-      matrix:
-        include:
-          - os: macos-15
-            arch: arm64
-          - os: macos-15-intel
-            arch: amd64
-    runs-on: ${{ matrix.os }}
+  smoke-native:
     env:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
+    needs: package
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+          - os: macos-15
+            platform: darwin
+            arch: arm64
+          - os: macos-15-intel
+            platform: darwin
+            arch: amd64
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -126,18 +157,30 @@ jobs:
           path: dist
       - name: Verify and execute the native release binary
         env:
-          PLATFORM: darwin
+          PLATFORM: ${{ matrix.platform }}
           ARCH: ${{ matrix.arch }}
         run: mise run test:release-binary
+  merge-readiness:
+    if: always() && github.event_name == 'pull_request'
+    needs: [validate, release-plan, approve-verification, package, smoke-native]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Require every verification job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: jq -e 'length == 5 and all(. == "success")' <<< "$RESULTS"
   publish-release:
-    needs: [package, smoke-macos]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.package.outputs.release-tag != ''
+    needs: [release-plan, package, smoke-native]
+    if: >-
+      !cancelled() && needs.smoke-native.result == 'success' && needs.package.result == 'success' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.release-plan.outputs.release-tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
       attestations: read
     concurrency:
-      group: release-${{ needs.package.outputs.release-tag }}
+      group: release-${{ needs.release-plan.outputs.release-tag }}
       cancel-in-progress: false
     env:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
@@ -158,26 +201,24 @@ jobs:
         name: Verify assets and release state
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ needs.package.outputs.release-tag }}
+          RELEASE_TAG: ${{ needs.release-plan.outputs.release-tag }}
         run: mise run release:prepare
-      - name: Publish verified release binaries
+      - name: Publish verified release archives
         if: steps.verify.outputs.publish == 'true'
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
-          tag_name: ${{ needs.package.outputs.release-tag }}
+          tag_name: ${{ needs.release-plan.outputs.release-tag }}
           target_commitish: ${{ github.sha }}
-          body: ${{ needs.package.outputs.release-notes }}
+          body: ${{ needs.release-plan.outputs.release-notes }}
           fail_on_unmatched_files: true
           files: |
-            dist/rex-quick-open-darwin-amd64
-            dist/rex-quick-open-darwin-arm64
-            dist/rex-quick-open-linux-amd64
-            dist/rex-quick-open-linux-arm64
-            dist/rex-quick-open-windows-amd64.exe
-            dist/rex-quick-open-windows-arm64.exe
+            dist/rex-quick-open_${{ needs.package.outputs.version }}_darwin_amd64.tar.gz
+            dist/rex-quick-open_${{ needs.package.outputs.version }}_darwin_arm64.tar.gz
+            dist/rex-quick-open_${{ needs.package.outputs.version }}_linux_amd64.tar.gz
+            dist/rex-quick-open_${{ needs.package.outputs.version }}_linux_arm64.tar.gz
             dist/SHA256SUMS
       - name: Verify immutable release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ needs.package.outputs.release-tag }}
+          RELEASE_TAG: ${{ needs.release-plan.outputs.release-tag }}
         run: mise run release:verify
